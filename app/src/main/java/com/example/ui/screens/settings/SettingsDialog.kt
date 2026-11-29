@@ -50,6 +50,7 @@ fun SettingsDialog(
     val welcomePhrasesEnabled by viewModel.welcomePhrasesEnabled.collectAsState()
     val disabledWelcomeCategories by viewModel.disabledWelcomeCategories.collectAsState()
     val defaultNoteOpenMode by viewModel.defaultNoteOpenMode.collectAsState()
+    val stickyNoteToolbar by viewModel.stickyNoteToolbar.collectAsState()
     val defaultTaskAlertMode by viewModel.defaultTaskAlertMode.collectAsState()
     val onboardingProfileAnswers by viewModel.onboardingProfileAnswers.collectAsState()
     val localDisplayName by viewModel.localDisplayName.collectAsState()
@@ -85,14 +86,19 @@ fun SettingsDialog(
 
     val soundOptions = remember { SoundEffectsManager.allSounds.map { it.name } }
 
-    val startTabOptions = listOf(
-        "HOME" to "Início",
-        "TIMER" to "Timer",
-        "ORGANIZATION" to "Tarefas & Hábitos",
-        "NOTES" to "Notas & Anotações",
-        "CALENDAR" to "Calendário",
-        "STATS" to "Estatísticas"
-    )
+    val startTabOptions = remember(financesEnabled) {
+        buildList {
+            add("HOME" to "Início")
+            add("TIMER" to "Timer")
+            add("ORGANIZATION" to "Tarefas & Hábitos")
+            add("NOTES" to "Notas & Anotações")
+            if (financesEnabled) {
+                add("FINANCES" to "Finanças")
+            }
+            add("CALENDAR" to "Calendário")
+            add("PROFILE" to "Dados")
+        }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -395,7 +401,11 @@ fun SettingsDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             items(startTabOptions) { (key, label) ->
-                                val isSel = selectedTab == key
+                                val isSel = if (key == "PROFILE") {
+                                    selectedTab == "PROFILE" || selectedTab == "STATS"
+                                } else {
+                                    selectedTab == key
+                                }
                                 FilterChip(
                                     selected = isSel,
                                     onClick = {
@@ -849,6 +859,40 @@ fun SettingsDialog(
                                 }
                             }
                         }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Fixar barra de ferramentas",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 13.5.sp
+                                    )
+                                    Text(
+                                        text = "Mantém a barra de edição fixa no topo ao rolar a nota",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = stickyNoteToolbar,
+                                    onCheckedChange = { viewModel.setStickyNoteToolbar(it) },
+                                    modifier = Modifier.testTag("settings_sticky_toolbar_switch")
+                                )
+                            }
+                        }
                     }
 
                     // 7. TUTORIAL DO APLICATIVO
@@ -877,7 +921,7 @@ fun SettingsDialog(
                                 )
                                 Button(
                                     onClick = {
-                                        viewModel.resetAllTutorials()
+                                        viewModel.reactivateTutorialsFromHome()
                                         onDismiss()
                                     },
                                     modifier = Modifier

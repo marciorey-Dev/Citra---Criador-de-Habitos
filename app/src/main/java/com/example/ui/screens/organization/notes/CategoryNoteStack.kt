@@ -104,9 +104,11 @@ fun CategoryNoteStack(
                         val rot = stackRotations.getOrElse(i) { (i * 2f - 3f) }
                         val offX = stackOffsetsX.getOrElse(i) { 0.dp }
                         val offY = stackOffsetsY.getOrElse(i) { 0.dp }
+                        val appThemePrimary = MaterialTheme.colorScheme.primary
                         val paperColors = PaperNotePalette.resolvePaperColors(
                             note = note,
-                            isDark = isDark
+                            isDark = isDark,
+                            appThemePrimary = appThemePrimary
                         )
 
                         PaperNoteSurface(
@@ -141,10 +143,11 @@ fun CategoryNoteStack(
 
                 // Top Cover Card ("Capa da Pasta")
                 val coverNote = displayPileNotes.firstOrNull()
+                val appThemePrimary = MaterialTheme.colorScheme.primary
                 val coverColors = if (coverNote != null) {
-                    PaperNotePalette.resolvePaperColors(note = coverNote, isDark = isDark)
+                    PaperNotePalette.resolvePaperColors(note = coverNote, isDark = isDark, appThemePrimary = appThemePrimary)
                 } else {
-                    PaperNotePalette.resolvePaperColors(noteColor = null, isDark = isDark, isPinned = false)
+                    PaperNotePalette.resolvePaperColors(noteColor = null, isDark = isDark, isPinned = false, appThemePrimary = appThemePrimary)
                 }
 
                 PaperNoteSurface(
@@ -436,9 +439,11 @@ fun CategoryNoteStack(
                         val stairIndent = (index * 8).dp.coerceAtMost(24.dp)
                         val isSelected = selectedNoteIds.contains(note.id)
                         val wobbleDeg = rememberSelectionWobbleAngle(isSelectionMode = isSelectionMode, isSelected = isSelected)
+                        val appThemePrimary = MaterialTheme.colorScheme.primary
                         val paperColors = PaperNotePalette.resolvePaperColors(
                             note = note,
-                            isDark = isDark
+                            isDark = isDark,
+                            appThemePrimary = appThemePrimary
                         )
                         val dateText = remember(note.updatedAt) {
                             SimpleDateFormat("dd/MM HH:mm", Locale.getDefault()).format(Date(note.updatedAt))

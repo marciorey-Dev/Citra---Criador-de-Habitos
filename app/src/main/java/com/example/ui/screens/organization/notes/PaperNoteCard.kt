@@ -8,8 +8,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -54,17 +56,8 @@ data class NoteColorOption(
 )
 
 object PaperNotePalette {
-    val options = listOf(
-        NoteColorOption(
-            key = "DEFAULT",
-            displayName = "Padrão",
-            primaryColor = OrangePrimary,
-            lightBg = Color(0xFFF4ECE0),
-            lightFlap = Color(0xFFDFD2BF),
-            darkBg = Color(0xFF38332C),
-            darkFlap = Color(0xFF4E473E)
-        ),
-        NoteColorOption(
+    private val curatedOverrides = mapOf(
+        "TANGERINA" to NoteColorOption(
             key = "TANGERINA",
             displayName = "Laranja Cítrico",
             primaryColor = Color(0xFFFF6F00),
@@ -73,7 +66,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF5D3921),
             darkFlap = Color(0xFF7E4E2E)
         ),
-        NoteColorOption(
+        "AZUL_OCEANO" to NoteColorOption(
             key = "AZUL_OCEANO",
             displayName = "Azul Oceano",
             primaryColor = Color(0xFF1E88E5),
@@ -82,7 +75,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF2C4A73),
             darkFlap = Color(0xFF3D659B)
         ),
-        NoteColorOption(
+        "VERDE_ESMERALDA" to NoteColorOption(
             key = "VERDE_ESMERALDA",
             displayName = "Verde Esmeralda",
             primaryColor = Color(0xFF2E7D32),
@@ -91,7 +84,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF285437),
             darkFlap = Color(0xFF38754D)
         ),
-        NoteColorOption(
+        "ROXO_COSMICO" to NoteColorOption(
             key = "ROXO_COSMICO",
             displayName = "Roxo Cósmico",
             primaryColor = Color(0xFF7E57C2),
@@ -100,7 +93,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF533B70),
             darkFlap = Color(0xFF72519B)
         ),
-        NoteColorOption(
+        "ROSA_CORAL" to NoteColorOption(
             key = "ROSA_CORAL",
             displayName = "Rosa Coral",
             primaryColor = Color(0xFFE91E63),
@@ -109,7 +102,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF65334D),
             darkFlap = Color(0xFF8B476B)
         ),
-        NoteColorOption(
+        "AMBAR_DOURADO" to NoteColorOption(
             key = "AMBAR_DOURADO",
             displayName = "Âmbar Dourado",
             primaryColor = Color(0xFFD97706),
@@ -118,7 +111,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF5C4622),
             darkFlap = Color(0xFF806231)
         ),
-        NoteColorOption(
+        "VERDE_MENTA" to NoteColorOption(
             key = "VERDE_MENTA",
             displayName = "Verde Menta",
             primaryColor = Color(0xFF00897B),
@@ -127,7 +120,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF2B574F),
             darkFlap = Color(0xFF3B776C)
         ),
-        NoteColorOption(
+        "CARAMELO_AVELA" to NoteColorOption(
             key = "CARAMELO_AVELA",
             displayName = "Kraft Avelã",
             primaryColor = Color(0xFF8D6E63),
@@ -136,7 +129,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF55433B),
             darkFlap = Color(0xFF755E53)
         ),
-        NoteColorOption(
+        "AZUL_CELESTE" to NoteColorOption(
             key = "AZUL_CELESTE",
             displayName = "Azul Celeste",
             primaryColor = Color(0xFF0288D1),
@@ -145,7 +138,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF2A5070),
             darkFlap = Color(0xFF3B6F9B)
         ),
-        NoteColorOption(
+        "VERDE_LIMA" to NoteColorOption(
             key = "VERDE_LIMA",
             displayName = "Verde Lima",
             primaryColor = Color(0xFF689F38),
@@ -154,7 +147,7 @@ object PaperNotePalette {
             darkBg = Color(0xFF46592B),
             darkFlap = Color(0xFF627D3D)
         ),
-        NoteColorOption(
+        "FRAMBOESA_DOCE" to NoteColorOption(
             key = "FRAMBOESA_DOCE",
             displayName = "Framboesa Doce",
             primaryColor = Color(0xFFAD1457),
@@ -164,6 +157,45 @@ object PaperNotePalette {
             darkFlap = Color(0xFF8B446E)
         )
     )
+
+    private fun defaultOption(appThemePrimary: Color = OrangePrimary) = NoteColorOption(
+        key = "DEFAULT",
+        displayName = "Padrão",
+        primaryColor = appThemePrimary,
+        lightBg = Color(0xFFF4ECE0),
+        lightFlap = Color(0xFFDFD2BF),
+        darkBg = Color(0xFF38332C),
+        darkFlap = Color(0xFF4E473E)
+    )
+
+    private fun optionFromThemeAccent(accent: ThemeAccent): NoteColorOption {
+        return curatedOverrides[accent.name] ?: NoteColorOption(
+            key = accent.name,
+            displayName = accent.displayName,
+            primaryColor = accent.primary,
+            lightBg = lerp(Color(0xFFFFFBF5), accent.primary, 0.14f),
+            lightFlap = lerp(Color(0xFFFFFBF5), accent.primary, 0.28f),
+            darkBg = lerp(Color(0xFF1E1C19), accent.primary, 0.28f),
+            darkFlap = lerp(Color(0xFF1E1C19), accent.primary, 0.42f)
+        )
+    }
+
+    val allOptions: List<NoteColorOption> by lazy {
+        listOf(defaultOption()) + ThemeAccent.entries.map { optionFromThemeAccent(it) }
+    }
+
+    val primaryOptions: List<NoteColorOption> by lazy {
+        val compactKeys = listOf(
+            "TANGERINA", "AZUL_OCEANO", "VERDE_ESMERALDA", "ROXO_COSMICO",
+            "ROSA_CORAL", "AMBAR_DOURADO", "VERDE_MENTA", "CARAMELO_AVELA",
+            "AZUL_CELESTE", "VERDE_LIMA"
+        )
+        listOf(defaultOption()) + compactKeys.mapNotNull { key ->
+            allOptions.firstOrNull { it.key == key }
+        }
+    }
+
+    val options: List<NoteColorOption> get() = allOptions
 
     private val pdfDefaultOption = NoteColorOption(
         key = "PDF_RED_DEFAULT",
@@ -225,22 +257,24 @@ object PaperNotePalette {
         darkFlap = Color(0xFF1D5569)
     )
 
-    fun findColorOption(key: String?): NoteColorOption {
-        if (key.isNullOrBlank()) return options[0]
-        return options.firstOrNull { it.key.equals(key, ignoreCase = true) }
-            ?: options.firstOrNull { it.displayName.equals(key, ignoreCase = true) }
-            ?: options[0]
+    fun findColorOption(key: String?, appThemePrimary: Color = OrangePrimary): NoteColorOption {
+        if (key.isNullOrBlank() || key.equals("DEFAULT", ignoreCase = true)) {
+            return defaultOption(appThemePrimary)
+        }
+        return allOptions.firstOrNull { it.key.equals(key, ignoreCase = true) }
+            ?: allOptions.firstOrNull { it.displayName.equals(key, ignoreCase = true) }
+            ?: defaultOption(appThemePrimary)
     }
 
     private fun resolveOptionColors(opt: NoteColorOption, isDark: Boolean, isPinned: Boolean): PaperNoteColors {
         val bg = if (isDark) opt.darkBg else opt.lightBg
         val flap = if (isDark) opt.darkFlap else opt.lightFlap
-        val crease = if (isDark && opt.key == "DEFAULT") Color(0xFF3F3931) else opt.primaryColor.copy(alpha = if (isDark) 0.45f else 0.35f)
+        val crease = opt.primaryColor.copy(alpha = if (isDark) 0.45f else 0.35f)
         val border = if (isPinned) {
             opt.primaryColor.copy(alpha = 0.65f)
         } else {
             if (isDark) {
-                if (opt.key == "DEFAULT") Color(0xFF38322B) else opt.primaryColor.copy(alpha = 0.25f)
+                if (opt.key == "DEFAULT") opt.primaryColor.copy(alpha = 0.20f) else opt.primaryColor.copy(alpha = 0.25f)
             } else Color(0x18000000).compositeOver(opt.primaryColor.copy(alpha = 0.22f))
         }
         val onBg = if (isDark) DarkTextPrimary else Slate900
@@ -271,11 +305,20 @@ object PaperNotePalette {
         )
     }
 
-    fun resolvePaperColors(noteColor: String?, isDark: Boolean, isPinned: Boolean): PaperNoteColors {
-        return resolveOptionColors(findColorOption(noteColor), isDark, isPinned)
+    fun resolvePaperColors(
+        noteColor: String?,
+        isDark: Boolean,
+        isPinned: Boolean,
+        appThemePrimary: Color = OrangePrimary
+    ): PaperNoteColors {
+        return resolveOptionColors(findColorOption(noteColor, appThemePrimary), isDark, isPinned)
     }
 
-    fun resolvePaperColors(note: Note, isDark: Boolean): PaperNoteColors {
+    fun resolvePaperColors(
+        note: Note,
+        isDark: Boolean,
+        appThemePrimary: Color = OrangePrimary
+    ): PaperNoteColors {
         val useDocDefault = note.noteColor.isNullOrBlank() || note.noteColor.equals("DEFAULT", ignoreCase = true)
         val opt = if (useDocDefault) {
             when (note.resolvedDocumentType) {
@@ -285,10 +328,10 @@ object PaperNotePalette {
                 NoteDocumentType.MOBI -> mobiDefaultOption
                 NoteDocumentType.CBZ -> cbzDefaultOption
                 NoteDocumentType.FB2 -> fb2DefaultOption
-                NoteDocumentType.MARKDOWN -> findColorOption(note.noteColor)
+                NoteDocumentType.MARKDOWN -> defaultOption(appThemePrimary)
             }
         } else {
-            findColorOption(note.noteColor)
+            findColorOption(note.noteColor, appThemePrimary)
         }
         return resolveOptionColors(opt, isDark, note.isPinned)
     }
@@ -296,7 +339,13 @@ object PaperNotePalette {
     @Composable
     @ReadOnlyComposable
     fun resolvePaperColors(noteColor: String?, isPinned: Boolean): PaperNoteColors {
-        return resolvePaperColors(noteColor, isAppDarkTheme(), isPinned)
+        return resolvePaperColors(noteColor, isAppDarkTheme(), isPinned, MaterialTheme.colorScheme.primary)
+    }
+
+    @Composable
+    @ReadOnlyComposable
+    fun resolvePaperColors(note: Note): PaperNoteColors {
+        return resolvePaperColors(note, isAppDarkTheme(), MaterialTheme.colorScheme.primary)
     }
 }
 
@@ -457,6 +506,14 @@ fun NoteColorPickerDialog(
     onSelectColor: (String?) -> Unit
 ) {
     val isDark = isAppDarkTheme()
+    val appThemePrimary = MaterialTheme.colorScheme.primary
+    var showAllColors by remember(currentColorKey) {
+        mutableStateOf(
+            currentColorKey != null &&
+                !currentColorKey.equals("DEFAULT", ignoreCase = true) &&
+                PaperNotePalette.primaryOptions.none { it.key.equals(currentColorKey, ignoreCase = true) }
+        )
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -504,72 +561,108 @@ fun NoteColorPickerDialog(
                     }
                 }
 
-                Text(
-                    text = "Escolha uma cor tema para a nota parecer uma folha colorida e facilitar a organização.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
                 // Color Swatches Grid (Pure colored circles, no text names)
-                val chunkedOptions = remember { PaperNotePalette.options.chunked(4) }
+                val displayedOptions = remember(showAllColors, appThemePrimary) {
+                    val base = if (showAllColors) PaperNotePalette.allOptions else PaperNotePalette.primaryOptions
+                    base.map { opt ->
+                        if (opt.key == "DEFAULT") PaperNotePalette.findColorOption("DEFAULT", appThemePrimary) else opt
+                    }
+                }
+                val gridCells: List<NoteColorOption?> = remember(displayedOptions, showAllColors) {
+                    if (showAllColors) displayedOptions else displayedOptions + listOf<NoteColorOption?>(null)
+                }
+                val chunkedRows = remember(gridCells) { gridCells.chunked(4) }
+
                 Column(
-                    verticalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(vertical = 4.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 310.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(vertical = 4.dp)
                 ) {
-                    chunkedOptions.forEach { rowOptions ->
+                    chunkedRows.forEach { rowCells ->
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceEvenly,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            rowOptions.forEach { opt ->
-                                val isSelected = if (opt.key == "DEFAULT") {
-                                    currentColorKey == null || currentColorKey == "DEFAULT"
-                                } else {
-                                    currentColorKey.equals(opt.key, ignoreCase = true)
-                                }
-                                val optBg = if (isDark) opt.darkBg else opt.lightBg
-
-                                Box(
-                                    modifier = Modifier
-                                        .size(52.dp)
-                                        .clip(CircleShape)
-                                        .background(optBg)
-                                        .border(
-                                            width = if (isSelected) 2.5.dp else 1.dp,
-                                            color = if (isSelected) opt.primaryColor else opt.primaryColor.copy(alpha = 0.35f),
-                                            shape = CircleShape
-                                        )
-                                        .clickable {
-                                            onSelectColor(if (opt.key == "DEFAULT") null else opt.key)
-                                            onDismiss()
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
+                            rowCells.forEach { opt ->
+                                if (opt == null) {
                                     Box(
                                         modifier = Modifier
-                                            .size(34.dp)
-                                            .background(opt.primaryColor, CircleShape)
-                                            .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f))
+                                            .border(
+                                                width = 1.5.dp,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.55f),
+                                                shape = CircleShape
+                                            )
+                                            .clickable { showAllColors = true }
+                                            .testTag("note_color_expand_all_btn"),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        if (isSelected) {
-                                            Icon(
-                                                imageVector = Icons.Default.Check,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
+                                        Icon(
+                                            imageVector = Icons.Default.Add,
+                                            contentDescription = "Mostrar todas as cores",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                } else {
+                                    val isSelected = if (opt.key == "DEFAULT") {
+                                        currentColorKey == null || currentColorKey.equals("DEFAULT", ignoreCase = true)
+                                    } else {
+                                        currentColorKey.equals(opt.key, ignoreCase = true)
+                                    }
+                                    val optBg = if (isDark) opt.darkBg else opt.lightBg
+
+                                    Box(
+                                        modifier = Modifier
+                                            .size(50.dp)
+                                            .clip(CircleShape)
+                                            .background(optBg)
+                                            .border(
+                                                width = if (isSelected) 2.5.dp else 1.dp,
+                                                color = if (isSelected) opt.primaryColor else opt.primaryColor.copy(alpha = 0.35f),
+                                                shape = CircleShape
                                             )
+                                            .clickable {
+                                                onSelectColor(if (opt.key == "DEFAULT") null else opt.key)
+                                                onDismiss()
+                                            }
+                                            .testTag("note_color_swatch_${opt.key}"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(32.dp)
+                                                .background(opt.primaryColor, CircleShape)
+                                                .border(1.5.dp, Color.White.copy(alpha = 0.9f), CircleShape),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            if (isSelected) {
+                                                Icon(
+                                                    imageVector = Icons.Default.Check,
+                                                    contentDescription = "Cor selecionada",
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(17.dp)
+                                                )
+                                            }
                                         }
                                     }
                                 }
+                            }
+                            repeat((4 - rowCells.size).coerceAtLeast(0)) {
+                                Spacer(modifier = Modifier.size(50.dp))
                             }
                         }
                     }
                 }
 
                 // Restore Default Action
-                if (currentColorKey != null && currentColorKey != "DEFAULT") {
+                if (currentColorKey != null && !currentColorKey.equals("DEFAULT", ignoreCase = true)) {
                     TextButton(
                         onClick = {
                             onSelectColor(null)

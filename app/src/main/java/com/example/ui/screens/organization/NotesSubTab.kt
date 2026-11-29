@@ -2327,8 +2327,9 @@ fun SquareNoteCard(
     onDelete: () -> Unit
 ) {
     val isDark = isAppDarkTheme()
-    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned) {
-        PaperNotePalette.resolvePaperColors(note, isDark)
+    val appThemePrimary = MaterialTheme.colorScheme.primary
+    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned, appThemePrimary) {
+        PaperNotePalette.resolvePaperColors(note, isDark, appThemePrimary)
     }
     val wobbleDeg = rememberSelectionWobbleAngle(isSelectionMode = isSelectionMode, isSelected = isSelected)
     val dateText = remember(note.updatedAt) {
@@ -2662,8 +2663,9 @@ fun SmallSquareNoteCard(
     onDelete: () -> Unit
 ) {
     val isDark = isAppDarkTheme()
-    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned) {
-        PaperNotePalette.resolvePaperColors(note, isDark)
+    val appThemePrimary = MaterialTheme.colorScheme.primary
+    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned, appThemePrimary) {
+        PaperNotePalette.resolvePaperColors(note, isDark, appThemePrimary)
     }
     val wobbleDeg = rememberSelectionWobbleAngle(isSelectionMode = isSelectionMode, isSelected = isSelected)
 
@@ -2855,8 +2857,9 @@ fun DetailNoteCard(
     onDelete: () -> Unit
 ) {
     val isDark = isAppDarkTheme()
-    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned) {
-        PaperNotePalette.resolvePaperColors(note, isDark)
+    val appThemePrimary = MaterialTheme.colorScheme.primary
+    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned, appThemePrimary) {
+        PaperNotePalette.resolvePaperColors(note, isDark, appThemePrimary)
     }
     val wobbleDeg = rememberSelectionWobbleAngle(isSelectionMode = isSelectionMode, isSelected = isSelected)
 
@@ -3061,8 +3064,9 @@ fun ListNoteCard(
     onDelete: () -> Unit
 ) {
     val isDark = isAppDarkTheme()
-    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned) {
-        PaperNotePalette.resolvePaperColors(note, isDark)
+    val appThemePrimary = MaterialTheme.colorScheme.primary
+    val paperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned, appThemePrimary) {
+        PaperNotePalette.resolvePaperColors(note, isDark, appThemePrimary)
     }
     val wobbleDeg = rememberSelectionWobbleAngle(isSelectionMode = isSelectionMode, isSelected = isSelected)
 
@@ -3478,7 +3482,12 @@ fun NoteSubmenuDialog(
     onRelinkExternal: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val appPrimaryColor = MaterialTheme.colorScheme.primary
+    val isDark = isAppDarkTheme()
+    val notePaperColors = remember(note.noteColor, note.documentType, isDark, note.isPinned, appPrimaryColor) {
+        PaperNotePalette.resolvePaperColors(note, isDark, appPrimaryColor)
+    }
+    val primaryColor = notePaperColors.accentColor
     val isExternal = note.isExternalDocument
 
     AlertDialog(

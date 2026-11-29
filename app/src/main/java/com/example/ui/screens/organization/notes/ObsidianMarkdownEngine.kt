@@ -283,8 +283,11 @@ object ObsidianMarkdownEngine {
                             )
                         }
 
-                        // Code block or Math delimiters
-                        trimmedPreview.startsWith("```") || trimmedPreview.startsWith("$$") -> {
+                        // Code block or Math delimiters / bare LaTeX equations
+                        trimmedPreview.startsWith("```") ||
+                            trimmedPreview.startsWith("$$") ||
+                            trimmedPreview.startsWith("\\[") ||
+                            com.example.util.LatexFormulaRenderer.isLatexLine(text.substring(indentEnd, contentEnd)) -> {
                             safeAddStyle(
                                 builder,
                                 SpanStyle(
@@ -1116,11 +1119,13 @@ object ObsidianMarkdownEngine {
         return try {
             val list = mutableListOf<MediaTokenInfo>()
 
-            // 1. Audio: ![audio:Title](url) or [audio:Title](url)
+            // 1. Audio: ![audio:Title|vol:..|loop](url) or [audio:Title](url)
             for (match in AUDIO_TOKEN_REGEX.findAll(markdown)) {
                 if (list.size >= MAX_MEDIA_TOKENS) break
                 val raw = match.value
-                val title = match.groupValues[2]
+                val rawMeta = match.groupValues[2]
+                val parts = rawMeta.split("|")
+                val title = parts.getOrNull(0)?.trim() ?: rawMeta.trim()
                 val url = match.groupValues[3]
                 if (url.startsWith("data:", ignoreCase = true) && url.length > MAX_DATA_URI_LENGTH) continue
                 list.add(
@@ -1153,7 +1158,7 @@ object ObsidianMarkdownEngine {
                     val part = rawPart.trim()
                     when {
                         part.endsWith("%") -> width = part.removeSuffix("%").toIntOrNull() ?: 100
-                        part.toIntOrNull() != null -> width = part.toInt()
+                        (part.toIntOrNull() in 1..100) -> width = part.toInt()
                         part.equals("left", ignoreCase = true) || part.equals("right", ignoreCase = true) || part.equals("center", ignoreCase = true) -> align = part.lowercase()
                         rawPart.startsWith("side:") || part.startsWith("side:") -> {
                             val rawSide = if (rawPart.startsWith("side:")) rawPart.removePrefix("side:") else part.removePrefix("side:")
@@ -1181,6 +1186,50 @@ object ObsidianMarkdownEngine {
             list.sortedBy { it.startOffset }
         } catch (_: Throwable) {
             emptyList()
+        }
+    }
+
+    fun buildUpdatedAudioToken(
+        token: MediaTokenInfo,
+        newTitle: String = token.titleOrAlt,
+        newUrl: String = token.url
+    ): String {
+        val cleanTitle = newTitle.replace("]", "").replace("|", " ")
+        val innerMeta = token.rawMatch.substringAfter("[audio:", "").substringBefore("](", "")
+        val extraParts = innerMeta.split("|").drop(1).filter { it.isNotBlank() }
+        val suffix = if (extraParts.isNotEmpty()) "|" + extraParts.joinToString("|") else ""
+        val prefix = if (token.rawMatch.startsWith("!")) "![audio:" else "[audio:"
+        return "$prefix$cleanTitle$suffix]($newUrl)"
+    }
+
+    fun buildUpdatedImageToken(
+        token: MediaTokenInfo,
+        newAlt: String = token.titleOrAlt,
+        newUrl: String = token.url,
+        newWidth: Int = token.widthPercent,
+        newAlign: String = token.alignment,
+        newSideText: String = token.sideText
+    ): String {
+        val cleanAlt = newAlt.replace("]", "").replace("|", " ").trim()
+        val sidePart = if (newSideText.isNotEmpty()) {
+            val enc = newSideText.replace("\n", "<br>").replace("|", "&#124;")
+            "|side:$enc"
+        } else ""
+        val altPrefix = if (cleanAlt.isNotEmpty()) "$cleanAlt|" else ""
+        return "![$altPrefix$newAlign|$newWidth%$sidePart]($newUrl)"
+    }
+
+    fun replaceMediaTokenAt(
+        markdown: String,
+        token: MediaTokenInfo,
+        replacement: String
+    ): String {
+        val start = token.startOffset.coerceIn(0, markdown.length)
+        val end = token.endOffset.coerceIn(start, markdown.length)
+        return if (start < end && markdown.substring(start, end) == token.rawMatch) {
+            markdown.substring(0, start) + replacement + markdown.substring(end)
+        } else {
+            markdown.replace(token.rawMatch, replacement)
         }
     }
 }

@@ -134,13 +134,15 @@ object SmoothMarkdownConverter {
                     continue
                 }
 
-                // Math block ($$ ... $$)
+                // Math block ($$ ... $$, \[ ... \], or standalone LaTeX command line)
                 trimmed.startsWith("$$") -> {
                     val mathLines = mutableListOf<String>()
                     if (trimmed.endsWith("$$") && trimmed.length > 2) {
                         mathLines.add(trimmed.removePrefix("$$").removeSuffix("$$").trim())
                         i++
                     } else {
+                        val firstPart = trimmed.removePrefix("$$").trim()
+                        if (firstPart.isNotEmpty()) mathLines.add(firstPart)
                         i++
                         while (i < lines.size && !lines[i].trim().endsWith("$$")) {
                             mathLines.add(lines[i])
@@ -152,6 +154,34 @@ object SmoothMarkdownConverter {
                         }
                     }
                     blocks.add(MathBlock(formula = mathLines.joinToString(" ").trim()))
+                    continue
+                }
+
+                trimmed.startsWith("\\[") -> {
+                    val mathLines = mutableListOf<String>()
+                    if (trimmed.endsWith("\\]") && trimmed.length > 4) {
+                        mathLines.add(trimmed.removePrefix("\\[").removeSuffix("\\]").trim())
+                        i++
+                    } else {
+                        val firstPart = trimmed.removePrefix("\\[").trim()
+                        if (firstPart.isNotEmpty()) mathLines.add(firstPart)
+                        i++
+                        while (i < lines.size && !lines[i].trim().endsWith("\\]")) {
+                            mathLines.add(lines[i])
+                            i++
+                        }
+                        if (i < lines.size) {
+                            mathLines.add(lines[i].trim().removeSuffix("\\]").trim())
+                            i++
+                        }
+                    }
+                    blocks.add(MathBlock(formula = mathLines.joinToString(" ").trim()))
+                    continue
+                }
+
+                com.example.util.LatexFormulaRenderer.isLatexLine(trimmed) -> {
+                    blocks.add(MathBlock(formula = com.example.util.LatexFormulaRenderer.unwrapDelimiters(trimmed)))
+                    i++
                     continue
                 }
 
@@ -224,7 +254,7 @@ object SmoothMarkdownConverter {
                             val part = rawPart.trim()
                             when {
                                 part.endsWith("%") -> width = part.removeSuffix("%").toIntOrNull() ?: 100
-                                part.toIntOrNull() != null -> width = part.toInt()
+                                (part.toIntOrNull() in 1..100) -> width = part.toInt()
                                 part.equals("left", ignoreCase = true) || part.equals("right", ignoreCase = true) || part.equals("center", ignoreCase = true) -> align = part.lowercase()
                                 rawPart.startsWith("side:") || part.startsWith("side:") -> {
                                     val rawSide = if (rawPart.startsWith("side:")) rawPart.removePrefix("side:") else part.removePrefix("side:")
@@ -258,20 +288,44 @@ object SmoothMarkdownConverter {
                 }
 
                 // Collapsible Toggle (<details><summary>...</summary>...</details>)
-                trimmed.startsWith("<details>") -> {
+                trimmed.startsWith("<details", ignoreCase = true) -> {
                     var summary = "Resumo"
                     val contentLines = mutableListOf<String>()
+                    val summaryMatch = Regex("<summary>(.*?)</summary>", RegexOption.IGNORE_CASE).find(trimmed)
+                    if (summaryMatch != null) {
+                        summary = summaryMatch.groupValues[1].trim().ifBlank { "Resumo" }
+                        val afterSummary = trimmed.substring(summaryMatch.range.last + 1)
+                        if (afterSummary.contains("</details>", ignoreCase = true)) {
+                            val singleLineBody = afterSummary.substringBefore("</details>").trim()
+                            if (singleLineBody.isNotEmpty()) contentLines.add(singleLineBody)
+                            blocks.add(ToggleBlock(title = summary, content = contentLines.joinToString("\n").trim()))
+                            i++
+                            continue
+                        }
+                        val firstLineTail = afterSummary.trim()
+                        if (firstLineTail.isNotEmpty()) contentLines.add(firstLineTail)
+                    } else {
+                        val afterDetails = trimmed.substringAfter(">", "").trim()
+                        if (afterDetails.isNotEmpty() && !afterDetails.contains("</details>", ignoreCase = true)) {
+                            contentLines.add(afterDetails)
+                        }
+                    }
                     i++
-                    while (i < lines.size && !lines[i].trim().contains("</details>")) {
+                    while (i < lines.size && !lines[i].trim().contains("</details>", ignoreCase = true)) {
                         val l = lines[i].trim()
-                        if (l.startsWith("<summary>") && l.endsWith("</summary>")) {
-                            summary = l.removePrefix("<summary>").removeSuffix("</summary>").trim()
+                        val inlineSummary = Regex("^<summary>(.*?)</summary>$", RegexOption.IGNORE_CASE).find(l)
+                        if (inlineSummary != null) {
+                            summary = inlineSummary.groupValues[1].trim().ifBlank { "Resumo" }
                         } else {
                             contentLines.add(lines[i])
                         }
                         i++
                     }
-                    if (i < lines.size) i++ // skip </details>
+                    if (i < lines.size) {
+                        val closingBeforeTag = lines[i].substringBefore("</details>").trim()
+                        if (closingBeforeTag.isNotEmpty()) contentLines.add(closingBeforeTag)
+                        i++ // skip </details>
+                    }
                     blocks.add(ToggleBlock(title = summary, content = contentLines.joinToString("\n").trim()))
                     continue
                 }

@@ -47,6 +47,13 @@ object NotificationHelper {
     const val EXTRA_IS_ALARM_SCREEN = "notification_is_alarm_screen"
     const val EXTRA_USE_FULL_SCREEN = "notification_use_full_screen"
     const val EXTRA_OPEN_TIMER_TAB = "extra_open_timer_tab"
+    const val EXTRA_TARGET_NAV_AREA = "extra_target_nav_area"
+    const val EXTRA_HABIT_FREQUENCY = "notification_habit_frequency"
+    const val EXTRA_HABIT_CREATED_AT = "notification_habit_created_at"
+
+    const val NAV_AREA_TIMER = "TIMER"
+    const val NAV_AREA_TASKS = "TASKS"
+    const val NAV_AREA_HABITS = "HABITS"
 
     const val TYPE_TASK = "task"
     const val TYPE_HABIT = "habit"
@@ -324,8 +331,14 @@ object NotificationHelper {
                 putExtra(EXTRA_HABIT_ID, habitId)
             }
         } else {
+            val targetArea = when (notificationType) {
+                TYPE_POMODORO -> NAV_AREA_TIMER
+                TYPE_HABIT, TYPE_HABIT_MISSED -> NAV_AREA_HABITS
+                else -> NAV_AREA_TASKS
+            }
             Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_TARGET_NAV_AREA, targetArea)
                 if (notificationType == TYPE_POMODORO) {
                     putExtra(EXTRA_OPEN_TIMER_TAB, true)
                 }
@@ -423,6 +436,7 @@ object NotificationHelper {
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_OPEN_TIMER_TAB, true)
+            putExtra(EXTRA_TARGET_NAV_AREA, NAV_AREA_TIMER)
         }
         val pendingIntent = PendingIntent.getActivity(
             context,
@@ -662,9 +676,10 @@ object NotificationHelper {
     ) {
         try {
             val showIntent = Intent(context, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
                 if (openTimerTab) {
                     putExtra(EXTRA_OPEN_TIMER_TAB, true)
+                    putExtra(EXTRA_TARGET_NAV_AREA, NAV_AREA_TIMER)
                 }
             }
             val showPendingIntent = PendingIntent.getActivity(
@@ -709,6 +724,56 @@ object NotificationHelper {
         alarmManager.cancel(p2)
     }
 
+    private fun isHabitFrequencyScheduledForDay(
+        frequencyDays: String,
+        createdAtMillis: Long,
+        targetCal: Calendar
+    ): Boolean {
+        val cleanFreq = frequencyDays.trim()
+        return when {
+            cleanFreq.equals("ALL", ignoreCase = true) || cleanFreq.isBlank() || cleanFreq.equals("Todos os dias", ignoreCase = true) -> true
+            cleanFreq.equals("ALTERNATE", ignoreCase = true) || cleanFreq.equals("ALTERNADO", ignoreCase = true) -> {
+                val baseTs = if (createdAtMillis > 0L) createdAtMillis else System.currentTimeMillis()
+                val createdCal = Calendar.getInstance().apply {
+                    timeInMillis = baseTs
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val targetZero = (targetCal.clone() as Calendar).apply {
+                    set(Calendar.HOUR_OF_DAY, 0)
+                    set(Calendar.MINUTE, 0)
+                    set(Calendar.SECOND, 0)
+                    set(Calendar.MILLISECOND, 0)
+                }
+                val diffDays = ((targetZero.timeInMillis - createdCal.timeInMillis) / (1000L * 60 * 60 * 24)).toInt()
+                diffDays >= 0 && (diffDays % 2 == 0)
+            }
+            else -> {
+                val dayOfWeek = targetCal.get(Calendar.DAY_OF_WEEK)
+                val daysList = cleanFreq.split(",").mapNotNull { it.trim().toIntOrNull() }
+                if (daysList.isEmpty()) true else daysList.contains(dayOfWeek)
+            }
+        }
+    }
+
+    private fun advanceToNextScheduledDay(
+        cal: Calendar,
+        minTimeMillis: Long,
+        frequencyDays: String,
+        createdAtMillis: Long
+    ) {
+        if (cal.timeInMillis <= minTimeMillis) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+        }
+        var guard = 0
+        while (!isHabitFrequencyScheduledForDay(frequencyDays, createdAtMillis, cal) && guard < 14) {
+            cal.add(Calendar.DAY_OF_YEAR, 1)
+            guard++
+        }
+    }
+
     fun scheduleHabitReminder(
         context: Context,
         habitId: Long,
@@ -716,7 +781,9 @@ object NotificationHelper {
         timeString: String,
         leadMinutes: Int = 10,
         customSoundUri: String = "",
-        loopAlarm: Boolean = false
+        loopAlarm: Boolean = false,
+        frequencyDays: String = "ALL",
+        createdAtMillis: Long = System.currentTimeMillis()
     ) {
         val parts = timeString.split(":")
         if (parts.size != 2) return
@@ -741,9 +808,7 @@ object NotificationHelper {
                 set(Calendar.SECOND, 0)
                 set(Calendar.MILLISECOND, 0)
                 add(Calendar.MINUTE, -leadMinutes)
-                if (timeInMillis <= now) {
-                    add(Calendar.DAY_OF_YEAR, 1)
-                }
+                advanceToNextScheduledDay(this, now, frequencyDays, createdAtMillis)
             }
             val intentAdvance = Intent(context, CitraNotificationReceiver::class.java).apply {
                 putExtra(EXTRA_TYPE, TYPE_HABIT)
@@ -754,6 +819,8 @@ object NotificationHelper {
                 putExtra(EXTRA_HABIT_ID, habitId)
                 putExtra(EXTRA_HABIT_TIME, timeString)
                 putExtra(EXTRA_HABIT_LEAD, leadMinutes)
+                putExtra(EXTRA_HABIT_FREQUENCY, frequencyDays)
+                putExtra(EXTRA_HABIT_CREATED_AT, createdAtMillis)
                 putExtra(EXTRA_IS_ADVANCE, true)
                 putExtra(EXTRA_LOOP_ALARM, loopAlarm)
             }
@@ -772,9 +839,7 @@ object NotificationHelper {
             set(Calendar.MINUTE, minute)
             set(Calendar.SECOND, 0)
             set(Calendar.MILLISECOND, 0)
-            if (timeInMillis <= now) {
-                add(Calendar.DAY_OF_YEAR, 1)
-            }
+            advanceToNextScheduledDay(this, now, frequencyDays, createdAtMillis)
         }
         val intentExact = Intent(context, CitraNotificationReceiver::class.java).apply {
             putExtra(EXTRA_TYPE, TYPE_HABIT)
@@ -785,6 +850,8 @@ object NotificationHelper {
             putExtra(EXTRA_HABIT_ID, habitId)
             putExtra(EXTRA_HABIT_TIME, timeString)
             putExtra(EXTRA_HABIT_LEAD, leadMinutes)
+            putExtra(EXTRA_HABIT_FREQUENCY, frequencyDays)
+            putExtra(EXTRA_HABIT_CREATED_AT, createdAtMillis)
             putExtra(EXTRA_IS_ADVANCE, false)
             putExtra(EXTRA_LOOP_ALARM, loopAlarm)
         }
@@ -804,13 +871,15 @@ object NotificationHelper {
             }
             val intentMissed = Intent(context, CitraNotificationReceiver::class.java).apply {
                 putExtra(EXTRA_TYPE, TYPE_HABIT_MISSED)
-                putExtra(EXTRA_TITLE, "⚠️ Hábito não realizado: $title")
+                putExtra(EXTRA_TITLE, "Hábito não realizado: $title")
                 putExtra(EXTRA_MESSAGE, "Já passaram 5 minutos do horário limite. Ainda dá tempo de completar seu hábito hoje!")
                 putExtra(EXTRA_ID, (habitId + 90000).toInt())
                 putExtra(EXTRA_SOUND_URI, effectiveSound)
                 putExtra(EXTRA_HABIT_ID, habitId)
                 putExtra(EXTRA_HABIT_TIME, timeString)
                 putExtra(EXTRA_HABIT_LEAD, leadMinutes)
+                putExtra(EXTRA_HABIT_FREQUENCY, frequencyDays)
+                putExtra(EXTRA_HABIT_CREATED_AT, createdAtMillis)
                 putExtra(EXTRA_LOOP_ALARM, false)
             }
             val pMissed = PendingIntent.getBroadcast(
@@ -824,8 +893,8 @@ object NotificationHelper {
     }
 
     /**
-     * Reschedules habit alarm for the following day immediately upon firing,
-     * ensuring daily persistence without relying on inexact setRepeating.
+     * Reschedules habit alarm for the next valid occurrence immediately upon firing,
+     * respecting custom frequency days without relying on inexact setRepeating.
      */
     fun rescheduleHabitOccurrenceForNextDay(
         context: Context,
@@ -835,7 +904,9 @@ object NotificationHelper {
         leadMinutes: Int,
         customSoundUri: String,
         isAdvance: Boolean,
-        loopAlarm: Boolean = false
+        loopAlarm: Boolean = false,
+        frequencyDays: String = "ALL",
+        createdAtMillis: Long = System.currentTimeMillis()
     ) {
         val parts = timeString.split(":")
         if (parts.size != 2) return
@@ -859,8 +930,9 @@ object NotificationHelper {
             if (isAdvance) {
                 add(Calendar.MINUTE, -leadMinutes)
             }
-            // Add exactly 1 day for next occurrence
+            // Add at least 1 day and advance until next scheduled frequency day
             add(Calendar.DAY_OF_YEAR, 1)
+            advanceToNextScheduledDay(this, System.currentTimeMillis(), frequencyDays, createdAtMillis)
         }
 
         val requestCode = if (isAdvance) (habitId + 10000).toInt() else (habitId + 60000).toInt()
@@ -873,6 +945,8 @@ object NotificationHelper {
             putExtra(EXTRA_HABIT_ID, habitId)
             putExtra(EXTRA_HABIT_TIME, timeString)
             putExtra(EXTRA_HABIT_LEAD, leadMinutes)
+            putExtra(EXTRA_HABIT_FREQUENCY, frequencyDays)
+            putExtra(EXTRA_HABIT_CREATED_AT, createdAtMillis)
             putExtra(EXTRA_IS_ADVANCE, isAdvance)
             putExtra(EXTRA_LOOP_ALARM, loopAlarm)
         }

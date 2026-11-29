@@ -73,7 +73,29 @@ object NotePreviewParser {
             val rawLine = lines[i]
             val trimmed = rawLine.trim()
 
-            if (trimmed.isEmpty() || HR_REGEX.matches(trimmed) || HTML_TAG_ONLY_LINE.matches(trimmed)) {
+            if (trimmed.isEmpty() ||
+                HR_REGEX.matches(trimmed) ||
+                HTML_TAG_ONLY_LINE.matches(trimmed) ||
+                trimmed.equals("<details>", ignoreCase = true) ||
+                trimmed.equals("</details>", ignoreCase = true)
+            ) {
+                i++
+                continue
+            }
+
+            // Strip <details><summary>Title</summary> wrapper lines down to their title
+            if (trimmed.startsWith("<details", ignoreCase = true) || trimmed.startsWith("<summary", ignoreCase = true)) {
+                val summaryMatch = Regex("<summary>(.*?)</summary>", RegexOption.IGNORE_CASE).find(trimmed)
+                val summaryTitle = summaryMatch?.groupValues?.getOrNull(1)?.trim().orEmpty()
+                if (summaryTitle.isNotEmpty()) {
+                    result.add(
+                        NotePreviewElement(
+                            kind = NotePreviewBlockKind.HEADING,
+                            text = summaryTitle,
+                            headingLevel = 3
+                        )
+                    )
+                }
                 i++
                 continue
             }
@@ -102,25 +124,50 @@ object NotePreviewParser {
                 continue
             }
 
-            // Multi-line or single-line math block: $$...$$
-            if (trimmed.startsWith("$$")) {
-                val mathContent = if (trimmed.endsWith("$$") && trimmed.length > 4) {
-                    trimmed.removePrefix("$$").removeSuffix("$$").trim()
-                } else {
-                    val buf = mutableListOf<String>()
-                    val firstPart = trimmed.removePrefix("$$").trim()
-                    if (firstPart.isNotEmpty()) buf.add(firstPart)
-                    i++
-                    while (i < lines.size && !lines[i].trim().endsWith("$$")) {
-                        val mLine = lines[i].trim()
-                        if (mLine.isNotEmpty()) buf.add(mLine)
-                        i++
+            // Multi-line or single-line math block: $$...$$, \[...\], or bare LaTeX line
+            if (trimmed.startsWith("$$") || trimmed.startsWith("\\[") || LatexFormulaRenderer.isLatexLine(trimmed)) {
+                val mathContent = when {
+                    trimmed.startsWith("$$") -> {
+                        if (trimmed.endsWith("$$") && trimmed.length > 4) {
+                            trimmed.removePrefix("$$").removeSuffix("$$").trim()
+                        } else {
+                            val buf = mutableListOf<String>()
+                            val firstPart = trimmed.removePrefix("$$").trim()
+                            if (firstPart.isNotEmpty()) buf.add(firstPart)
+                            i++
+                            while (i < lines.size && !lines[i].trim().endsWith("$$")) {
+                                val mLine = lines[i].trim()
+                                if (mLine.isNotEmpty()) buf.add(mLine)
+                                i++
+                            }
+                            if (i < lines.size) {
+                                val lastPart = lines[i].trim().removeSuffix("$$").trim()
+                                if (lastPart.isNotEmpty()) buf.add(lastPart)
+                            }
+                            buf.joinToString(" ")
+                        }
                     }
-                    if (i < lines.size) {
-                        val lastPart = lines[i].trim().removeSuffix("$$").trim()
-                        if (lastPart.isNotEmpty()) buf.add(lastPart)
+                    trimmed.startsWith("\\[") -> {
+                        if (trimmed.endsWith("\\]") && trimmed.length > 4) {
+                            trimmed.removePrefix("\\[").removeSuffix("\\]").trim()
+                        } else {
+                            val buf = mutableListOf<String>()
+                            val firstPart = trimmed.removePrefix("\\[").trim()
+                            if (firstPart.isNotEmpty()) buf.add(firstPart)
+                            i++
+                            while (i < lines.size && !lines[i].trim().endsWith("\\]")) {
+                                val mLine = lines[i].trim()
+                                if (mLine.isNotEmpty()) buf.add(mLine)
+                                i++
+                            }
+                            if (i < lines.size) {
+                                val lastPart = lines[i].trim().removeSuffix("\\]").trim()
+                                if (lastPart.isNotEmpty()) buf.add(lastPart)
+                            }
+                            buf.joinToString(" ")
+                        }
                     }
-                    buf.joinToString(" ")
+                    else -> LatexFormulaRenderer.unwrapDelimiters(trimmed)
                 }
                 i++
                 if (mathContent.isNotBlank()) {

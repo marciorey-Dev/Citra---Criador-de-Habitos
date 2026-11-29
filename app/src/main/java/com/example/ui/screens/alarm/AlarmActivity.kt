@@ -146,6 +146,7 @@ class AlarmActivity : ComponentActivity() {
                             Intent.FLAG_ACTIVITY_SINGLE_TOP
                     )
                     putExtra(NotificationHelper.EXTRA_OPEN_TIMER_TAB, true)
+                    putExtra(NotificationHelper.EXTRA_TARGET_NAV_AREA, NotificationHelper.NAV_AREA_TIMER)
                 }
                 startActivity(mainIntent)
             } catch (_: Exception) {}

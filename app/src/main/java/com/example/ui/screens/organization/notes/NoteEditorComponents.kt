@@ -8,6 +8,8 @@ import android.media.AudioAttributes
 import android.media.MediaPlayer
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.*
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -104,8 +107,9 @@ fun VisualBlockItem(
             }
             var isEditing by remember { mutableStateOf(block.text.isEmpty()) }
             var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val annotated = remember(block.text, isDarkBg) {
-                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
+            val linkAccent = MaterialTheme.colorScheme.primary
+            val annotated = remember(block.text, isDarkBg, linkAccent) {
+                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = linkAccent)
             }
 
             Row(
@@ -188,8 +192,9 @@ fun VisualBlockItem(
         is TextBlock -> {
             var isEditing by remember { mutableStateOf(block.text.isEmpty()) }
             var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val annotated = remember(block.text, isDarkBg) {
-                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
+            val linkAccent = MaterialTheme.colorScheme.primary
+            val annotated = remember(block.text, isDarkBg, linkAccent) {
+                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = linkAccent)
             }
 
             Row(
@@ -278,8 +283,9 @@ fun VisualBlockItem(
         is ChecklistBlock -> {
             var isEditing by remember { mutableStateOf(block.text.isEmpty()) }
             var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val annotated = remember(block.text, isDarkBg) {
-                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
+            val linkAccent = MaterialTheme.colorScheme.primary
+            val annotated = remember(block.text, isDarkBg, linkAccent) {
+                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = linkAccent)
             }
 
             Surface(
@@ -376,8 +382,9 @@ fun VisualBlockItem(
         is BulletBlock -> {
             var isEditing by remember { mutableStateOf(block.text.isEmpty()) }
             var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val annotated = remember(block.text, isDarkBg) {
-                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
+            val linkAccent = MaterialTheme.colorScheme.primary
+            val annotated = remember(block.text, isDarkBg, linkAccent) {
+                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = linkAccent)
             }
 
             Row(
@@ -451,8 +458,9 @@ fun VisualBlockItem(
         is NumberedBlock -> {
             var isEditing by remember { mutableStateOf(block.text.isEmpty()) }
             var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val annotated = remember(block.text, isDarkBg) {
-                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
+            val linkAccent = MaterialTheme.colorScheme.primary
+            val annotated = remember(block.text, isDarkBg, linkAccent) {
+                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = linkAccent)
             }
 
             Row(
@@ -531,8 +539,9 @@ fun VisualBlockItem(
         is QuoteBlock -> {
             var isEditing by remember { mutableStateOf(block.text.isEmpty()) }
             var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-            val annotated = remember(block.text, isDarkBg) {
-                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
+            val linkAccent = MaterialTheme.colorScheme.primary
+            val annotated = remember(block.text, isDarkBg, linkAccent) {
+                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = linkAccent)
             }
 
             Surface(
@@ -883,6 +892,10 @@ fun VisualBlockItem(
         }
 
         is ImageBlock -> {
+            var isEditingAlt by remember(block.id) { mutableStateOf(false) }
+            var altDraft by remember(block.id, block.alt) { mutableStateOf(block.alt) }
+            var hadAltFocus by remember { mutableStateOf(false) }
+
             Card(
                 shape = RoundedCornerShape(12.dp),
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)),
@@ -894,10 +907,98 @@ fun VisualBlockItem(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.weight(1f).padding(end = 6.dp)
+                        ) {
                             Icon(Icons.Default.Image, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Imagem", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
+                            if (isEditingAlt) {
+                                BasicTextField(
+                                    value = altDraft,
+                                    onValueChange = { altDraft = it },
+                                    singleLine = true,
+                                    keyboardOptions = KeyboardOptions(
+                                        capitalization = KeyboardCapitalization.Sentences,
+                                        imeAction = ImeAction.Done
+                                    ),
+                                    keyboardActions = KeyboardActions(
+                                        onDone = {
+                                            isEditingAlt = false
+                                            hadAltFocus = false
+                                            val clean = altDraft.trim()
+                                            if (clean != block.alt) onUpdate(block.copy(alt = clean))
+                                        }
+                                    ),
+                                    textStyle = MaterialTheme.typography.bodySmall.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    decorationBox = { inner ->
+                                        Box {
+                                            if (altDraft.isEmpty()) {
+                                                Text(
+                                                    "Nome da imagem...",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                )
+                                            }
+                                            inner()
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .onFocusChanged { focusState ->
+                                            if (focusState.isFocused) {
+                                                hadAltFocus = true
+                                            } else if (hadAltFocus) {
+                                                hadAltFocus = false
+                                                isEditingAlt = false
+                                                val clean = altDraft.trim()
+                                                if (clean != block.alt) onUpdate(block.copy(alt = clean))
+                                            }
+                                        }
+                                        .testTag("visual_image_name_input")
+                                )
+                                IconButton(
+                                    onClick = {
+                                        isEditingAlt = false
+                                        hadAltFocus = false
+                                        val clean = altDraft.trim()
+                                        if (clean != block.alt) onUpdate(block.copy(alt = clean))
+                                    },
+                                    modifier = Modifier.size(22.dp)
+                                ) {
+                                    Icon(Icons.Default.Check, contentDescription = "Salvar nome da imagem", tint = GreenAccent, modifier = Modifier.size(15.dp))
+                                }
+                            } else {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clickable {
+                                            altDraft = block.alt
+                                            isEditingAlt = true
+                                        }
+                                        .testTag("visual_image_name_label")
+                                ) {
+                                    Text(
+                                        text = block.alt.ifBlank { "Imagem" },
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        Icons.Default.Edit,
+                                        contentDescription = "Editar nome da imagem",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                }
+                            }
                         }
 
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1300,7 +1401,9 @@ private fun AudioBlockPlayer(
     val isCurrentAudio = NoteAudioPlaybackManager.isCurrentAudio(block.id, effectiveUrl)
     val isPlayingThis = isCurrentAudio && playbackState.isPlaying
 
-    var isEditingTitle by remember { mutableStateOf(false) }
+    var isEditingTitle by remember(block.id) { mutableStateOf(false) }
+    var titleDraft by remember(block.id, block.title) { mutableStateOf(block.title) }
+    var hadTitleFocus by remember { mutableStateOf(false) }
     var showVolumeSlider by remember { mutableStateOf(false) }
     var localVolume by remember(block.volume) { mutableFloatStateOf(block.volume) }
 
@@ -1326,12 +1429,12 @@ private fun AudioBlockPlayer(
 
     if (!isMediaValid && effectiveUrl.isNotBlank()) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(16.dp),
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
         ) {
             Row(
-                modifier = Modifier.padding(10.dp),
+                modifier = Modifier.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
@@ -1340,10 +1443,10 @@ private fun AudioBlockPlayer(
                     Text("Áudio não encontrado ou inacessível", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = MaterialTheme.colorScheme.onErrorContainer)
                     Text(effectiveUrl.substringAfterLast('/'), fontSize = 10.sp, color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f))
                 }
-                IconButton(onClick = { onReplace?.invoke() }, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = { onReplace?.invoke() }, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.ArrowDownward, contentDescription = "Substituir áudio", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
                     Icon(Icons.Default.Close, contentDescription = "Remover", tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(16.dp))
                 }
             }
@@ -1351,13 +1454,37 @@ private fun AudioBlockPlayer(
         return
     }
 
-    Card(
-        shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+    val accent = MaterialTheme.colorScheme.primary
+    val infiniteTransition = rememberInfiniteTransition(label = "audio_eq")
+    val eqPulse by infiniteTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(520, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eq_pulse"
+    )
+    val waveformHeights = remember(block.url) {
+        val seed = block.url.hashCode()
+        List(26) { i ->
+            val v = kotlin.math.abs((seed * (i + 7) * 31) % 100)
+            0.28f + (v / 100f) * 0.72f
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (isPlayingThis) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (isPlayingThis) accent.copy(alpha = 0.55f) else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        ),
+        tonalElevation = if (isPlayingThis) 4.dp else 1.dp,
         modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
-            // Header: Inline editable title and remove button
+        Column(modifier = Modifier.padding(14.dp)) {
+            // Top Track Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -1365,194 +1492,312 @@ private fun AudioBlockPlayer(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.weight(1f)
                 ) {
-                    Icon(
-                        Icons.Default.Audiotrack,
-                        contentDescription = null,
-                        tint = if (isPlayingThis) GreenAccent else MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(CircleShape)
+                            .background(if (isPlayingThis) accent else accent.copy(alpha = 0.15f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isPlayingThis) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                modifier = Modifier.height(14.dp)
+                            ) {
+                                listOf(eqPulse, 1.25f - eqPulse * 0.6f, eqPulse * 0.85f).forEach { h ->
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .fillMaxHeight(h.coerceIn(0.25f, 1f))
+                                            .background(Color.White, RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.GraphicEq,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
 
                     if (isEditingTitle) {
                         BasicTextField(
-                            value = block.title,
-                            onValueChange = { onUpdate(block.copy(title = it)) },
+                            value = titleDraft,
+                            onValueChange = { titleDraft = it },
                             keyboardOptions = KeyboardOptions(
                                 capitalization = KeyboardCapitalization.Sentences,
                                 imeAction = ImeAction.Done
                             ),
+                            keyboardActions = KeyboardActions(
+                                onDone = {
+                                    isEditingTitle = false
+                                    hadTitleFocus = false
+                                    val clean = titleDraft.trim()
+                                    if (clean != block.title) onUpdate(block.copy(title = clean))
+                                }
+                            ),
+                            singleLine = true,
                             textStyle = MaterialTheme.typography.titleSmall.copy(
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.onSurface
                             ),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            modifier = Modifier.weight(1f)
+                            cursorBrush = SolidColor(accent),
+                            modifier = Modifier
+                                .weight(1f)
+                                .onFocusChanged { focusState ->
+                                    if (focusState.isFocused) {
+                                        hadTitleFocus = true
+                                    } else if (hadTitleFocus) {
+                                        hadTitleFocus = false
+                                        isEditingTitle = false
+                                        val clean = titleDraft.trim()
+                                        if (clean != block.title) onUpdate(block.copy(title = clean))
+                                    }
+                                }
+                                .testTag("audio_title_edit_input")
                         )
                         IconButton(
-                            onClick = { isEditingTitle = false },
-                            modifier = Modifier.size(20.dp)
+                            onClick = {
+                                isEditingTitle = false
+                                hadTitleFocus = false
+                                val clean = titleDraft.trim()
+                                if (clean != block.title) onUpdate(block.copy(title = clean))
+                            },
+                            modifier = Modifier.size(26.dp)
                         ) {
-                            Icon(Icons.Default.Check, contentDescription = "Concluir", tint = GreenAccent, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Check, contentDescription = "Salvar título", tint = GreenAccent, modifier = Modifier.size(16.dp))
                         }
                     } else {
-                        Text(
-                            text = if (block.title.isNotBlank()) block.title else "Áudio importado",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 12.sp,
-                            color = if (isPlayingThis) GreenAccent else MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.clickable { isEditingTitle = true }
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clickable {
+                                    titleDraft = block.title
+                                    isEditingTitle = true
+                                }
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    text = block.title.ifBlank { "Áudio importado" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f, fill = false)
+                                )
+                                Spacer(modifier = Modifier.width(5.dp))
+                                Icon(
+                                    Icons.Default.Edit,
+                                    contentDescription = "Editar título do áudio",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = if (isPlayingThis) "Reproduzindo agora" else "Áudio na nota",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isPlayingThis) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { onReplace?.invoke() },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Default.SwapHoriz, contentDescription = "Substituir áudio", tint = accent, modifier = Modifier.size(17.dp))
+                    }
+                    IconButton(
+                        onClick = {
+                            if (isCurrentAudio) {
+                                NoteAudioPlaybackManager.stop()
+                            }
+                            onDelete()
+                        },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(Icons.Default.Close, contentDescription = "Remover", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Modern Player Controls & Waveform Scrubber
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent,
+                    shadowElevation = 4.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            NoteAudioPlaybackManager.playOrPause(
+                                context = context,
+                                blockId = block.id,
+                                url = effectiveUrl.ifBlank { block.url },
+                                volume = localVolume,
+                                isLoop = block.isLoop
+                            )
+                        }
+                        .testTag("audio_play_pause_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            Icons.Default.Edit,
-                            contentDescription = "Editar título",
-                            tint = Color.Gray.copy(alpha = 0.6f),
-                            modifier = Modifier.size(12.dp).clickable { isEditingTitle = true }
+                            imageVector = if (isPlayingThis) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlayingThis) "Pausar" else "Reproduzir",
+                            tint = MaterialTheme.colorScheme.onPrimary,
+                            modifier = Modifier.size(26.dp)
                         )
                     }
                 }
 
-                IconButton(
-                    onClick = { onReplace?.invoke() },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(Icons.Default.ArrowDownward, contentDescription = "Substituir áudio", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-                }
-
-                IconButton(
-                    onClick = {
-                        if (isCurrentAudio) {
-                            NoteAudioPlaybackManager.stop()
-                        }
-                        onDelete()
-                    },
-                    modifier = Modifier.size(24.dp)
-                ) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
-                }
-            }
-
-            Spacer(modifier = Modifier.height(8.dp))
-
-            // WhatsApp-style Voice Note Scrubber Row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                // Circular Play / Pause button
-                IconButton(
-                    onClick = {
-                        NoteAudioPlaybackManager.playOrPause(
-                            context = context,
-                            blockId = block.id,
-                            url = block.url,
-                            volume = block.volume,
-                            isLoop = block.isLoop
-                        )
-                    },
-                    modifier = Modifier
-                        .size(42.dp)
-                        .background(
-                            if (isPlayingThis) GreenAccent else MaterialTheme.colorScheme.primary,
-                            CircleShape
-                        )
-                ) {
-                    Icon(
-                        imageVector = if (isPlayingThis) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = if (isPlayingThis) "Pausar" else "Reproduzir",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                // Interactive waveform progress bar + elapsed / total duration
                 Column(modifier = Modifier.weight(1f)) {
                     val progressRatio = if (duration > 0) (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+
+                    // Interactive visual waveform bars
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(22.dp)
+                            .padding(horizontal = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        waveformHeights.forEachIndexed { idx, baseH ->
+                            val barFraction = (idx + 0.5f) / waveformHeights.size.toFloat()
+                            val active = progressRatio >= barFraction
+                            val dynamicScale = if (isPlayingThis) {
+                                (0.75f + 0.25f * if (idx % 2 == 0) eqPulse else (1.3f - eqPulse)).coerceIn(0.4f, 1f)
+                            } else 1f
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .fillMaxHeight((baseH * dynamicScale).coerceIn(0.22f, 1f))
+                                    .clip(RoundedCornerShape(2.dp))
+                                    .background(
+                                        if (active) accent
+                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                                    )
+                                    .clickable {
+                                        if (duration > 0) {
+                                            NoteAudioPlaybackManager.seekTo((barFraction * duration).toInt())
+                                        }
+                                    }
+                            )
+                        }
+                    }
 
                     Slider(
                         value = progressRatio,
                         onValueChange = { ratio ->
                             if (duration > 0) {
-                                val targetMs = (ratio * duration).toInt()
-                                NoteAudioPlaybackManager.seekTo(targetMs)
+                                NoteAudioPlaybackManager.seekTo((ratio * duration).toInt())
                             }
                         },
                         colors = SliderDefaults.colors(
-                            thumbColor = if (isPlayingThis) GreenAccent else MaterialTheme.colorScheme.primary,
-                            activeTrackColor = if (isPlayingThis) GreenAccent else MaterialTheme.colorScheme.primary,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant
+                            thumbColor = accent,
+                            activeTrackColor = accent,
+                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
                         ),
-                        modifier = Modifier.height(24.dp)
+                        modifier = Modifier.fillMaxWidth().height(20.dp)
                     )
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(formatTime(currentPosition), fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(if (duration > 0) formatTime(duration) else "--:--", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-
-                // Volume Toggle Button
-                IconButton(
-                    onClick = { showVolumeSlider = !showVolumeSlider },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(
-                            if (showVolumeSlider) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                            CircleShape
+                        Text(
+                            text = "${formatTime(currentPosition)} / ${if (duration > 0) formatTime(duration) else "--:--"}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Ajustar volume",
-                        tint = if (showVolumeSlider) MaterialTheme.colorScheme.primary else Color.Gray,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
 
-                // Loop Toggle Button
-                IconButton(
-                    onClick = {
-                        val newLoop = !block.isLoop
-                        onUpdate(block.copy(isLoop = newLoop))
-                        if (isCurrentAudio) {
-                            NoteAudioPlaybackManager.setLoop(newLoop)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (showVolumeSlider) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { showVolumeSlider = !showVolumeSlider }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                        contentDescription = "Ajustar volume",
+                                        tint = if (showVolumeSlider) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp)
+                                    )
+                                    Text(
+                                        text = "${(localVolume * 100).toInt()}%",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = if (showVolumeSlider) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = if (block.isLoop) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val newLoop = !block.isLoop
+                                        onUpdate(block.copy(isLoop = newLoop))
+                                        if (isCurrentAudio) {
+                                            NoteAudioPlaybackManager.setLoop(newLoop)
+                                        }
+                                    }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Repeat,
+                                    contentDescription = "Repetir em loop",
+                                    tint = if (block.isLoop) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(5.dp).size(14.dp)
+                                )
+                            }
                         }
-                    },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(
-                            if (block.isLoop) MaterialTheme.colorScheme.primaryContainer else Color.Transparent,
-                            CircleShape
-                        )
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Repeat,
-                        contentDescription = "Repetir em loop",
-                        tint = if (block.isLoop) MaterialTheme.colorScheme.primary else Color.Gray,
-                        modifier = Modifier.size(16.dp)
-                    )
+                    }
                 }
             }
 
             // Volume Adjustment Slider Row
-            if (showVolumeSlider) {
+            AnimatedVisibility(visible = showVolumeSlider) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                        .padding(top = 10.dp, start = 4.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = accent,
                         modifier = Modifier.size(15.dp)
                     )
                     Slider(
@@ -1567,15 +1812,15 @@ private fun AudioBlockPlayer(
                         valueRange = 0f..1f,
                         modifier = Modifier.weight(1f).height(20.dp),
                         colors = SliderDefaults.colors(
-                            thumbColor = MaterialTheme.colorScheme.primary,
-                            activeTrackColor = MaterialTheme.colorScheme.primary
+                            thumbColor = accent,
+                            activeTrackColor = accent
                         )
                     )
                     Text(
                         text = "${(localVolume * 100).toInt()}%",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        color = accent
                     )
                 }
             }
@@ -1873,7 +2118,11 @@ fun ExcelTableEditor(
                                 )
                             } else {
                                 Text(
-                                    text = InlineMarkdownHelper.parseInlineFormatting(header.ifBlank { "Coluna ${colIdx + 1}" }, isDark = isDarkBg),
+                                    text = InlineMarkdownHelper.parseInlineFormatting(
+                                        header.ifBlank { "Coluna ${colIdx + 1}" },
+                                        isDark = isDarkBg,
+                                        linkColor = MaterialTheme.colorScheme.primary
+                                    ),
                                     style = MaterialTheme.typography.bodySmall.copy(
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 12.sp,
@@ -1946,7 +2195,11 @@ fun ExcelTableEditor(
                                     )
                                 } else {
                                     Text(
-                                        text = InlineMarkdownHelper.parseInlineFormatting(cell.ifBlank { " " }, isDark = isDarkBg),
+                                        text = InlineMarkdownHelper.parseInlineFormatting(
+                                            cell.ifBlank { " " },
+                                            isDark = isDarkBg,
+                                            linkColor = MaterialTheme.colorScheme.primary
+                                        ),
                                         style = MaterialTheme.typography.bodySmall.copy(
                                             fontSize = 12.sp,
                                             lineHeight = 16.sp,

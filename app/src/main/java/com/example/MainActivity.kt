@@ -89,6 +89,7 @@ class MainActivity : ComponentActivity() {
     private var pendingExternalDocumentMime by mutableStateOf<String?>(null)
     private var pendingExternalHandoffAction by mutableStateOf<String?>(null)
     private var pendingOpenTimerTab by mutableStateOf(false)
+    private var pendingTargetNavArea by mutableStateOf<String?>(null)
 
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
@@ -98,6 +99,10 @@ class MainActivity : ComponentActivity() {
         handleExternalViewIntent(intent)
         if (intent.getBooleanExtra(NotificationHelper.EXTRA_OPEN_TIMER_TAB, false)) {
             pendingOpenTimerTab = true
+        }
+        val targetArea = intent.getStringExtra(NotificationHelper.EXTRA_TARGET_NAV_AREA)
+        if (!targetArea.isNullOrBlank()) {
+            pendingTargetNavArea = targetArea
         }
     }
 
@@ -138,6 +143,10 @@ class MainActivity : ComponentActivity() {
         ActiveAlarmManager.checkAndRestore(this)
         if (intent?.getBooleanExtra(NotificationHelper.EXTRA_OPEN_TIMER_TAB, false) == true) {
             pendingOpenTimerTab = true
+        }
+        val targetArea = intent?.getStringExtra(NotificationHelper.EXTRA_TARGET_NAV_AREA)
+        if (!targetArea.isNullOrBlank()) {
+            pendingTargetNavArea = targetArea
         }
         val extraType = intent?.getStringExtra(NotificationHelper.EXTRA_TYPE) ?: NotificationHelper.TYPE_TASK
         if (intent?.getBooleanExtra(NotificationHelper.EXTRA_LOOP_ALARM, false) == true &&
@@ -354,25 +363,32 @@ class MainActivity : ComponentActivity() {
 
                 val isAppReady = isStartupScanDone && isWallpaperWarm
 
-                // Organic Loading Screen: Wait until local resources, previews, and wallpaper are warm
+                val appStage = when {
+                    !isAppReady -> 0
+                    !hasCompletedOnboarding -> 1
+                    else -> 2
+                }
+
+                // Smooth fade-out / fade-in transition between loading, onboarding form, and main app
                 Crossfade(
-                    targetState = isAppReady,
-                    animationSpec = tween(durationMillis = 240),
-                    label = "citra_startup_ready_crossfade"
-                ) { ready ->
-                    if (!ready) {
-                        CitraLoadingScreen(loadingText = "Preparando seus dados e documentos...")
-                    } else if (!hasCompletedOnboarding) {
-                        val savedProfileAnswers by viewModel.onboardingProfileAnswers.collectAsState()
-                        com.example.ui.screens.welcome.WelcomeIntroScreen(
-                            initialAnswers = savedProfileAnswers,
-                            onPreviewThemeMode = { viewModel.setThemeMode(it) },
-                            onPreviewThemeAccent = { viewModel.setThemeAccent(it) },
-                            onFinishOnboarding = { displayName, photoPath, profileAnswers ->
-                                viewModel.completeOnboarding(displayName, photoPath, profileAnswers)
-                            }
-                        )
-                    } else {
+                    targetState = appStage,
+                    animationSpec = tween(durationMillis = 550),
+                    label = "citra_app_stage_crossfade"
+                ) { stage ->
+                    when (stage) {
+                        0 -> CitraLoadingScreen(loadingText = "Preparando seus dados e documentos...")
+                        1 -> {
+                            val savedProfileAnswers by viewModel.onboardingProfileAnswers.collectAsState()
+                            com.example.ui.screens.welcome.WelcomeIntroScreen(
+                                initialAnswers = savedProfileAnswers,
+                                onPreviewThemeMode = { viewModel.setThemeMode(it) },
+                                onPreviewThemeAccent = { viewModel.setThemeAccent(it) },
+                                onFinishOnboarding = { displayName, photoPath, profileAnswers ->
+                                    viewModel.completeOnboarding(displayName, photoPath, profileAnswers)
+                                }
+                            )
+                        }
+                        else -> {
 
                 val snackbarHostState = remember { SnackbarHostState() }
                 val coroutineScope = rememberCoroutineScope()
@@ -381,15 +397,16 @@ class MainActivity : ComponentActivity() {
                 val screens = remember(financesEnabled) { Screen.screensFor(financesEnabled) }
 
                 // Initial page based on defaultStartTab preference
-                val initialPageIndex = remember(defaultStartTab) {
-                    when (defaultStartTab) {
-                        "TIMER" -> 1
-                        "ORGANIZATION" -> 2
-                        "NOTES" -> 3
-                        "CALENDAR" -> 2
-                        "STATS", "PROFILE" -> 4
-                        else -> 0 // "HOME"
+                val initialPageIndex = remember(defaultStartTab, screens, financesEnabled) {
+                    val targetScreen = when (defaultStartTab) {
+                        "TIMER" -> Screen.Timer
+                        "ORGANIZATION", "CALENDAR" -> Screen.Organization
+                        "NOTES" -> Screen.Notes
+                        "FINANCES" -> if (financesEnabled) Screen.Finances else Screen.Home
+                        "STATS", "PROFILE" -> Screen.Profile
+                        else -> Screen.Home
                     }
+                    screens.indexOf(targetScreen).coerceAtLeast(0)
                 }
 
                 LaunchedEffect(defaultStartTab) {
@@ -409,6 +426,39 @@ class MainActivity : ComponentActivity() {
                         val timerIdx = screens.indexOf(Screen.Timer).takeIf { it >= 0 } ?: 1
                         pagerState.scrollToPage(timerIdx)
                         pendingOpenTimerTab = false
+                    }
+                }
+
+                // Handle Notification Click Deep-Links (Timer, Tasks, Habits)
+                LaunchedEffect(pendingTargetNavArea, screens) {
+                    val area = pendingTargetNavArea ?: return@LaunchedEffect
+                    when (area) {
+                        NotificationHelper.NAV_AREA_TIMER -> {
+                            val timerIdx = screens.indexOf(Screen.Timer).coerceAtLeast(0)
+                            pagerState.scrollToPage(timerIdx)
+                        }
+                        NotificationHelper.NAV_AREA_TASKS -> {
+                            viewModel.setOrganizationSubTab(0)
+                            val orgIdx = screens.indexOf(Screen.Organization).coerceAtLeast(0)
+                            pagerState.scrollToPage(orgIdx)
+                        }
+                        NotificationHelper.NAV_AREA_HABITS -> {
+                            viewModel.setOrganizationSubTab(1)
+                            val orgIdx = screens.indexOf(Screen.Organization).coerceAtLeast(0)
+                            pagerState.scrollToPage(orgIdx)
+                        }
+                    }
+                    pendingTargetNavArea = null
+                }
+
+                // Navigate to Home and start the first tutorial when reactivated from Data or Settings
+                LaunchedEffect(screens) {
+                    viewModel.navigateToHomeForTutorial.collectLatest {
+                        val homeIdx = screens.indexOf(Screen.Home).coerceAtLeast(0)
+                        if (pagerState.currentPage != homeIdx) {
+                            pagerState.scrollToPage(homeIdx)
+                        }
+                        viewModel.startTutorial(CitraTutorialArea.HOME)
                     }
                 }
 
@@ -964,6 +1014,7 @@ class MainActivity : ComponentActivity() {
                 if (showBackupDialog) {
                     BackupDialog(
                         onExportBackup = { viewModel.exportBackupJson() },
+                        onPrepareBackupFile = { viewModel.prepareReadyBackupFile() },
                         onRestoreBackup = { viewModel.restoreBackupJson(it) },
                         onDismiss = { showBackupDialog = false }
                     )
@@ -997,7 +1048,8 @@ class MainActivity : ComponentActivity() {
                         onSkipAll = { viewModel.skipAllTutorials() }
                     )
                 }
-                    } // else ready
+                        } // when branch else
+                    } // when (stage)
                 } // Crossfade
             }
             }

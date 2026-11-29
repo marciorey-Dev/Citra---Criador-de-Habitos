@@ -95,10 +95,10 @@ fun Habit.isScheduledForDate(dateStr: String, dateCal: java.util.Calendar): Bool
 fun Habit.getFrequencyLabel(): String {
     val cleanFreq = frequencyDays.trim()
     return when {
-        cleanFreq.equals("ALL", ignoreCase = true) || cleanFreq.isBlank() || cleanFreq.equals("Todos os dias", ignoreCase = true) -> "Diário"
+        cleanFreq.equals("ALL", ignoreCase = true) || cleanFreq.isBlank() || cleanFreq.equals("Todos os dias", ignoreCase = true) -> "Todo dia"
         cleanFreq.equals("ALTERNATE", ignoreCase = true) || cleanFreq.equals("ALTERNADO", ignoreCase = true) -> "Dia sim, dia não"
         cleanFreq == "2,3,4,5,6" -> "Dias úteis (Seg-Sex)"
-        cleanFreq == "1,7" -> "Fim de semana (Sáb-Dom)"
+        cleanFreq == "1,7" -> "Fins de semana"
         cleanFreq == "7" -> "Todo sábado"
         cleanFreq == "1" -> "Todo domingo"
         else -> {
@@ -106,7 +106,7 @@ fun Habit.getFrequencyLabel(): String {
                 1 to "Dom", 2 to "Seg", 3 to "Ter", 4 to "Qua", 5 to "Qui", 6 to "Sex", 7 to "Sáb"
             )
             val parts = cleanFreq.split(",").mapNotNull { it.trim().toIntOrNull() }
-            if (parts.isEmpty()) "Diário"
+            if (parts.isEmpty()) "Todo dia"
             else parts.sorted().joinToString(", ") { dayMap[it] ?: "Dia $it" }
         }
     }

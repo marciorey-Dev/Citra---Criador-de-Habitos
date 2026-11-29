@@ -484,11 +484,15 @@ class PreferencesManager(private val context: Context) {
             "timer_tap_to_toggle" to _timerTapToToggle.value,
             "timer_allow_swipe" to _timerAllowSwipe.value,
             "last_used_focus_mins" to _lastUsedFocusMinutes.value,
+            "last_used_break_mins" to _lastUsedBreakMinutes.value,
+            "last_used_total_cycles" to _lastUsedTotalCycles.value,
+            "last_used_is_stopwatch" to _lastUsedIsStopwatch.value,
             "habit_reward_points" to _habitRewardPoints.value,
             "notes_sort_option" to _notesSortOption.value,
             "notes_sort_ascending" to _notesSortAscending.value,
             "notes_layout_mode" to _notesLayoutMode.value,
             "default_note_open_mode" to _defaultNoteOpenMode.value,
+            "sticky_note_toolbar" to _stickyNoteToolbar.value,
             "last_note_editor_mode" to getLastNoteEditorMode(),
             "toolbar_items_order" to getToolbarOrder().joinToString(","),
             "citra_timer_balls_json" to citraTimerBallsJson.value,
@@ -565,6 +569,20 @@ class PreferencesManager(private val context: Context) {
             editor.putInt("last_used_focus_mins", safe)
             _lastUsedFocusMinutes.value = safe
         }
+        (map["last_used_break_mins"] as? Number)?.toInt()?.let {
+            val safe = it.coerceIn(5, 25)
+            editor.putInt("last_used_break_mins", safe)
+            _lastUsedBreakMinutes.value = safe
+        }
+        (map["last_used_total_cycles"] as? Number)?.toInt()?.let {
+            val safe = it.coerceIn(1, 8)
+            editor.putInt("last_used_total_cycles", safe)
+            _lastUsedTotalCycles.value = safe
+        }
+        (map["last_used_is_stopwatch"] as? Boolean)?.let {
+            editor.putBoolean("last_used_is_stopwatch", it)
+            _lastUsedIsStopwatch.value = it
+        }
         (map["habit_reward_points"] as? Number)?.toInt()?.let {
             val safe = it.coerceAtLeast(0)
             editor.putInt("habit_reward_points", safe)
@@ -585,6 +603,10 @@ class PreferencesManager(private val context: Context) {
         (map["default_note_open_mode"] as? String)?.let {
             editor.putString("default_note_open_mode", it)
             _defaultNoteOpenMode.value = it
+        }
+        (map["sticky_note_toolbar"] as? Boolean)?.let {
+            editor.putBoolean("sticky_note_toolbar", it)
+            _stickyNoteToolbar.value = it
         }
         (map["last_note_editor_mode"] as? String)?.let {
             editor.putString("last_note_editor_mode", it)
@@ -1227,14 +1249,49 @@ class PreferencesManager(private val context: Context) {
         prefs.edit().putString("default_note_open_mode", mode).apply()
     }
 
-    // Last used focus session minutes (remember size of last session)
+    // Sticky floating toolbar in Note editor (enabled by default)
+    private val _stickyNoteToolbar = MutableStateFlow(prefs.getBoolean("sticky_note_toolbar", true))
+    val stickyNoteToolbar: StateFlow<Boolean> = _stickyNoteToolbar.asStateFlow()
+
+    fun setStickyNoteToolbar(enabled: Boolean) {
+        _stickyNoteToolbar.value = enabled
+        prefs.edit().putBoolean("sticky_note_toolbar", enabled).apply()
+    }
+
+    // Last used focus session parameters (remember size, break, cycles & mode of last session)
     private val _lastUsedFocusMinutes = MutableStateFlow(prefs.getInt("last_used_focus_mins", 15))
     val lastUsedFocusMinutes: StateFlow<Int> = _lastUsedFocusMinutes.asStateFlow()
+
+    private val _lastUsedBreakMinutes = MutableStateFlow(prefs.getInt("last_used_break_mins", 5))
+    val lastUsedBreakMinutes: StateFlow<Int> = _lastUsedBreakMinutes.asStateFlow()
+
+    private val _lastUsedTotalCycles = MutableStateFlow(prefs.getInt("last_used_total_cycles", 1))
+    val lastUsedTotalCycles: StateFlow<Int> = _lastUsedTotalCycles.asStateFlow()
+
+    private val _lastUsedIsStopwatch = MutableStateFlow(prefs.getBoolean("last_used_is_stopwatch", false))
+    val lastUsedIsStopwatch: StateFlow<Boolean> = _lastUsedIsStopwatch.asStateFlow()
 
     fun saveLastUsedFocusMinutes(minutes: Int) {
         val safe = minutes.coerceIn(1, 180)
         _lastUsedFocusMinutes.value = safe
         prefs.edit().putInt("last_used_focus_mins", safe).apply()
+    }
+
+    fun saveLastUsedBreakMinutes(minutes: Int) {
+        val safe = minutes.coerceIn(5, 25)
+        _lastUsedBreakMinutes.value = safe
+        prefs.edit().putInt("last_used_break_mins", safe).apply()
+    }
+
+    fun saveLastUsedTotalCycles(cycles: Int) {
+        val safe = cycles.coerceIn(1, 8)
+        _lastUsedTotalCycles.value = safe
+        prefs.edit().putInt("last_used_total_cycles", safe).apply()
+    }
+
+    fun saveLastUsedIsStopwatch(isStopwatch: Boolean) {
+        _lastUsedIsStopwatch.value = isStopwatch
+        prefs.edit().putBoolean("last_used_is_stopwatch", isStopwatch).apply()
     }
 
     // Notes Organization Preferences: primary sort, secondary asc/desc direction, and layout mode

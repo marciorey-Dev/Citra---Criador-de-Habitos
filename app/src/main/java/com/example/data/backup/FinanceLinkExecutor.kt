@@ -101,9 +101,7 @@ object FinanceLinkExecutor {
                 updated
             } else {
                 val newUuid = UUID.randomUUID().toString()
-                val startMarker = FinanceNoteMarkdownEngine.buildStartMarker(link)
-                val endMarker = FinanceNoteMarkdownEngine.buildEndMarker(link.blockId)
-                val content = "# $resolvedTitle\n\n$startMarker\n$innerMarkdown\n$endMarker"
+                val content = "# $resolvedTitle\n\n${innerMarkdown.trim()}"
                 val created = Note(
                     uuid = newUuid,
                     title = resolvedTitle,

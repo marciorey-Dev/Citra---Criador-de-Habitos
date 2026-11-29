@@ -105,6 +105,11 @@ object LatexFormulaRenderer {
         data class Sqrt(val degree: MathNode?, val body: MathNode) : MathNode()
         data class Script(val base: MathNode?, val sub: MathNode?, val sup: MathNode?) : MathNode()
         data class Group(val inner: MathNode) : MathNode()
+        data class Styled(
+            val body: MathNode,
+            val isBold: Boolean = false,
+            val forceUpright: Boolean? = null
+        ) : MathNode()
         data class Accent(val kind: String, val body: MathNode) : MathNode()
         data class Chem(val rendered: String) : MathNode()
     }
@@ -217,6 +222,9 @@ object LatexFormulaRenderer {
                 val atom = parseAtom()
                 if (atom != null) {
                     val withScripts = parseTrailingScripts(atom)
+                    if (withScripts is MathNode.Styled && list.lastOrNull() is MathNode.Styled) {
+                        list.add(MathNode.Space("   "))
+                    }
                     list.add(withScripts)
                 }
             }
@@ -370,10 +378,15 @@ object LatexFormulaRenderer {
             if (src.startsWith("+-", pos)) { pos += 2; return MathNode.Literal(" ± ") }
             if (src.startsWith("-+", pos)) { pos += 2; return MathNode.Literal(" ∓ ") }
 
-            // Grouping numbers like 24, 2.5 together or single variable char
+            // Grouping numbers like 24, 2.5, or 157,1 together
             if (ch.isDigit()) {
                 val start = pos
-                while (pos < src.length && (src[pos].isDigit() || (src[pos] == '.' && src.getOrNull(pos + 1)?.isDigit() == true))) {
+                while (
+                    pos < src.length && (
+                        src[pos].isDigit() ||
+                            ((src[pos] == '.' || src[pos] == ',') && src.getOrNull(pos + 1)?.isDigit() == true)
+                        )
+                ) {
                     pos++
                 }
                 return MathNode.Literal(src.substring(start, pos), upright = true)
@@ -386,7 +399,7 @@ object LatexFormulaRenderer {
 
             pos++
             return when (ch) {
-                '+' -> MathNode.Literal(" + ", upright = true)
+                '+' -> MathNode.Literal("+", upright = true)
                 '-' -> MathNode.Literal("-", upright = true)
                 '=' -> MathNode.Literal(" = ", upright = true)
                 '<' -> MathNode.Literal(" < ", upright = true)
@@ -433,9 +446,21 @@ object LatexFormulaRenderer {
                     val rawChem = readRawBraceContent()
                     MathNode.Chem(renderChemistry("\\ce{$rawChem}"))
                 }
-                "text", "mathrm", "mathbf", "mathit", "operatorname", "mathcal", "mathbb", "textbf", "textit" -> {
+                "text" -> {
                     val textBody = readRawBraceContent()
-                    MathNode.Literal(textBody, upright = cmd != "mathit")
+                    MathNode.Literal(textBody, upright = true)
+                }
+                "mathbf", "textbf" -> {
+                    val body = parseBraceGroupOrAtom()
+                    MathNode.Styled(body = body, isBold = true, forceUpright = true)
+                }
+                "mathrm", "operatorname", "mathcal", "mathbb" -> {
+                    val body = parseBraceGroupOrAtom()
+                    MathNode.Styled(body = body, isBold = false, forceUpright = true)
+                }
+                "mathit", "textit" -> {
+                    val body = parseBraceGroupOrAtom()
+                    MathNode.Styled(body = body, isBold = false, forceUpright = false)
                 }
                 "bar", "overline" -> MathNode.Accent("bar", parseBraceGroupOrAtom())
                 "hat", "widehat" -> MathNode.Accent("hat", parseBraceGroupOrAtom())
@@ -480,8 +505,54 @@ object LatexFormulaRenderer {
         }
     }
 
+    private fun isSeqSignBinary(items: List<MathNode>, idx: Int): Boolean {
+        var back = idx - 1
+        while (back >= 0 && items[back] is MathNode.Space) {
+            back--
+        }
+        if (back < 0) return false
+        val prev = items[back]
+        if (prev !is MathNode.Literal) return true
+        val t = prev.text.trim()
+        return t !in setOf("(", "[", "{", "=", "≈", "≠", "≤", "≥", "<", ">", ",", "+", "-", "±", "∓", "→", "⇒")
+    }
+
+    private val BARE_LATEX_COMMAND_REGEX = Regex("\\\\(?:mathbf|mathrm|mathit|textbf|textit|frac|dfrac|tfrac|cfrac|sqrt|ce|sum|int|iint|oint|prod|lim|approx|leq|geq|neq|pm|times|cdot|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|phi|omega|Omega|Delta|Sigma)\\b")
+
+    fun unwrapDelimiters(raw: String): String {
+        val t = raw.trim()
+        return when {
+            t.startsWith("$$") && t.endsWith("$$") && t.length > 4 -> t.removePrefix("$$").removeSuffix("$$").trim()
+            t.startsWith("\\[") && t.endsWith("\\]") && t.length > 4 -> t.removePrefix("\\[").removeSuffix("\\]").trim()
+            t.startsWith("\\(") && t.endsWith("\\)") && t.length > 4 -> t.removePrefix("\\(").removeSuffix("\\)").trim()
+            t.startsWith("$") && t.endsWith("$") && t.length > 2 -> t.removePrefix("$").removeSuffix("$").trim()
+            else -> t
+        }
+    }
+
+    fun isLatexLine(line: String): Boolean {
+        val t = line.trim()
+        if (t.isEmpty()) return false
+        if ((t.startsWith("$$") && t.endsWith("$$") && t.length > 4) ||
+            (t.startsWith("\\[") && t.endsWith("\\]") && t.length > 4)
+        ) return true
+        if (t.startsWith("```") || t.startsWith("#") || t.startsWith("|") || t.startsWith(">") || t.startsWith("- ") || t.startsWith("* ")) {
+            return false
+        }
+        val cmdCount = BARE_LATEX_COMMAND_REGEX.findAll(t).count()
+        if (cmdCount == 0) return false
+        val hasStructuredLatex = t.contains("\\mathbf{") || t.contains("\\frac{") || t.contains("\\dfrac{") ||
+            t.contains("\\tfrac{") || t.contains("\\sqrt{") || t.contains("\\ce{") ||
+            t.contains("\\mathrm{") || t.contains("\\mathit{")
+        if (hasStructuredLatex && !t.contains("](")) {
+            val outsideBraceLen = t.replace(Regex("\\\\[a-zA-Z]+\\{[^}]*\\}"), "").trim().length
+            if (outsideBraceLen <= 36 || cmdCount >= 2) return true
+        }
+        return cmdCount >= 2 && (t.contains("{") || t.contains("_") || t.contains("^") || t.contains("="))
+    }
+
     private fun parseToAst(input: String): MathNode {
-        val trimmed = input.trim()
+        val trimmed = unwrapDelimiters(input)
         if (trimmed.isEmpty()) return MathNode.Literal("")
         if (isStandaloneChemistry(trimmed)) {
             return MathNode.Chem(renderChemistry(trimmed))
@@ -521,6 +592,7 @@ object LatexFormulaRenderer {
             }
             is MathNode.Sqrt, is MathNode.Chem -> false
             is MathNode.Group -> nodeNeedsParensAsFractionPart(node.inner, isDenominator)
+            is MathNode.Styled -> nodeNeedsParensAsFractionPart(node.body, isDenominator)
             is MathNode.Script -> {
                 if (node.base == null) false
                 else nodeNeedsParensAsFractionPart(node.base, isDenominator)
@@ -584,19 +656,14 @@ object LatexFormulaRenderer {
             is MathNode.Space -> node.width
             is MathNode.Chem -> node.rendered
             is MathNode.Group -> renderPlain(node.inner)
+            is MathNode.Styled -> renderPlain(node.body)
             is MathNode.Seq -> {
                 val sb = StringBuilder()
                 for (i in node.items.indices) {
                     val item = node.items[i]
-                    if (item is MathNode.Literal && item.text == "-" && i > 0) {
-                        val prev = node.items[i - 1]
-                        val prevStr = renderPlain(prev)
-                        val isUnary = prevStr.isEmpty() || prevStr.endsWith("(") || prevStr.endsWith("[") ||
-                            prevStr.endsWith("= ") || prevStr.endsWith(", ") || prevStr.endsWith("+ ") || prevStr.endsWith(" ")
-                        // Handle unary vs binary '-' cleanly
-                        val nextPrevIsVarOrClose = prev !is MathNode.Space &&
-                            !(prev is MathNode.Literal && (prev.text in listOf("(", "[", "{", "=", ",", "+", "-", "±", "∓")))
-                        if (nextPrevIsVarOrClose) sb.append(" - ") else sb.append("-")
+                    if (item is MathNode.Literal && (item.text == "-" || item.text == "+")) {
+                        val isBinary = isSeqSignBinary(node.items, i)
+                        if (isBinary) sb.append(" ${item.text} ") else sb.append(item.text)
                     } else {
                         sb.append(renderPlain(item))
                     }
@@ -674,32 +741,47 @@ object LatexFormulaRenderer {
         builder: AnnotatedString.Builder,
         node: MathNode,
         baseFontSize: TextUnit,
-        isScript: Boolean = false
+        isScript: Boolean = false,
+        inheritedBold: Boolean = false,
+        inheritedUpright: Boolean? = null
     ) {
         when (node) {
             is MathNode.Literal -> {
-                val style = if (node.upright) {
-                    SpanStyle(fontStyle = FontStyle.Normal)
-                } else {
-                    SpanStyle(fontStyle = FontStyle.Italic)
-                }
+                val effectiveUpright = inheritedUpright ?: node.upright
+                val style = SpanStyle(
+                    fontStyle = if (effectiveUpright) FontStyle.Normal else FontStyle.Italic,
+                    fontWeight = if (inheritedBold) FontWeight.Bold else null
+                )
                 builder.withStyle(style) { append(node.text) }
             }
             is MathNode.Space -> builder.append(node.width)
-            is MathNode.Chem -> builder.withStyle(SpanStyle(fontStyle = FontStyle.Normal)) { append(node.rendered) }
-            is MathNode.Group -> appendAnnotatedNode(builder, node.inner, baseFontSize, isScript)
+            is MathNode.Chem -> builder.withStyle(
+                SpanStyle(
+                    fontStyle = FontStyle.Normal,
+                    fontWeight = if (inheritedBold) FontWeight.Bold else null
+                )
+            ) { append(node.rendered) }
+            is MathNode.Group -> appendAnnotatedNode(builder, node.inner, baseFontSize, isScript, inheritedBold, inheritedUpright)
+            is MathNode.Styled -> {
+                val nextBold = inheritedBold || node.isBold
+                val nextUpright = node.forceUpright ?: inheritedUpright
+                appendAnnotatedNode(builder, node.body, baseFontSize, isScript, nextBold, nextUpright)
+            }
             is MathNode.Seq -> {
                 for (i in node.items.indices) {
                     val item = node.items[i]
-                    if (item is MathNode.Literal && item.text == "-" && i > 0) {
-                        val prev = node.items[i - 1]
-                        val nextPrevIsVarOrClose = prev !is MathNode.Space &&
-                            !(prev is MathNode.Literal && (prev.text in listOf("(", "[", "{", "=", ",", "+", "-", "±", "∓")))
-                        builder.withStyle(SpanStyle(fontStyle = FontStyle.Normal)) {
-                            append(if (nextPrevIsVarOrClose) " - " else "-")
+                    if (item is MathNode.Literal && (item.text == "-" || item.text == "+")) {
+                        val isBinary = isSeqSignBinary(node.items, i)
+                        builder.withStyle(
+                            SpanStyle(
+                                fontStyle = FontStyle.Normal,
+                                fontWeight = if (inheritedBold) FontWeight.Bold else null
+                            )
+                        ) {
+                            append(if (isBinary) " ${item.text} " else item.text)
                         }
                     } else {
-                        appendAnnotatedNode(builder, item, baseFontSize, isScript)
+                        appendAnnotatedNode(builder, item, baseFontSize, isScript, inheritedBold, inheritedUpright)
                     }
                 }
             }
@@ -750,17 +832,18 @@ object LatexFormulaRenderer {
             }
             is MathNode.Script -> {
                 if (node.base != null) {
-                    appendAnnotatedNode(builder, node.base, baseFontSize, isScript)
+                    appendAnnotatedNode(builder, node.base, baseFontSize, isScript, inheritedBold, inheritedUpright)
                 }
                 if (node.sub != null) {
                     val subSize = (baseFontSize.value * 0.74f).coerceAtLeast(9f).sp
                     builder.withStyle(
                         SpanStyle(
                             baselineShift = BaselineShift.Subscript,
-                            fontSize = subSize
+                            fontSize = subSize,
+                            fontWeight = if (inheritedBold) FontWeight.Bold else null
                         )
                     ) {
-                        appendAnnotatedNode(builder, node.sub, subSize, isScript = true)
+                        appendAnnotatedNode(builder, node.sub, subSize, isScript = true, inheritedBold, inheritedUpright)
                     }
                 }
                 if (node.sup != null) {
@@ -768,10 +851,11 @@ object LatexFormulaRenderer {
                     builder.withStyle(
                         SpanStyle(
                             baselineShift = BaselineShift.Superscript,
-                            fontSize = supSize
+                            fontSize = supSize,
+                            fontWeight = if (inheritedBold) FontWeight.Bold else null
                         )
                     ) {
-                        appendAnnotatedNode(builder, node.sup, supSize, isScript = true)
+                        appendAnnotatedNode(builder, node.sup, supSize, isScript = true, inheritedBold, inheritedUpright)
                     }
                 }
             }
@@ -859,15 +943,19 @@ object LatexFormulaRenderer {
     private fun RenderMathNodeCompose(
         node: MathNode,
         textColor: Color,
-        fontSize: TextUnit
+        fontSize: TextUnit,
+        inheritedBold: Boolean = false,
+        inheritedUpright: Boolean? = null
     ) {
+        val weight = if (inheritedBold) FontWeight.Bold else FontWeight.Medium
         when (node) {
             is MathNode.Literal -> {
+                val effectiveUpright = inheritedUpright ?: node.upright
                 Text(
                     text = node.text,
                     fontFamily = FontFamily.Serif,
-                    fontStyle = if (node.upright) FontStyle.Normal else FontStyle.Italic,
-                    fontWeight = FontWeight.Medium,
+                    fontStyle = if (effectiveUpright) FontStyle.Normal else FontStyle.Italic,
+                    fontWeight = weight,
                     fontSize = fontSize,
                     color = textColor,
                     maxLines = 1
@@ -888,13 +976,22 @@ object LatexFormulaRenderer {
                     text = node.rendered,
                     fontFamily = FontFamily.Serif,
                     fontStyle = FontStyle.Normal,
-                    fontWeight = FontWeight.Medium,
+                    fontWeight = weight,
                     fontSize = fontSize,
                     color = textColor
                 )
             }
             is MathNode.Group -> {
-                RenderMathNodeCompose(node.inner, textColor, fontSize)
+                RenderMathNodeCompose(node.inner, textColor, fontSize, inheritedBold, inheritedUpright)
+            }
+            is MathNode.Styled -> {
+                RenderMathNodeCompose(
+                    node = node.body,
+                    textColor = textColor,
+                    fontSize = fontSize,
+                    inheritedBold = inheritedBold || node.isBold,
+                    inheritedUpright = node.forceUpright ?: inheritedUpright
+                )
             }
             is MathNode.Seq -> {
                 Row(
@@ -902,20 +999,18 @@ object LatexFormulaRenderer {
                 ) {
                     for (i in node.items.indices) {
                         val item = node.items[i]
-                        if (item is MathNode.Literal && item.text == "-" && i > 0) {
-                            val prev = node.items[i - 1]
-                            val nextPrevIsVarOrClose = prev !is MathNode.Space &&
-                                !(prev is MathNode.Literal && (prev.text in listOf("(", "[", "{", "=", ",", "+", "-", "±", "∓")))
+                        if (item is MathNode.Literal && (item.text == "-" || item.text == "+")) {
+                            val isBinary = isSeqSignBinary(node.items, i)
                             Text(
-                                text = if (nextPrevIsVarOrClose) " - " else "-",
+                                text = if (isBinary) " ${item.text} " else item.text,
                                 fontFamily = FontFamily.Serif,
                                 fontStyle = FontStyle.Normal,
-                                fontWeight = FontWeight.Medium,
+                                fontWeight = weight,
                                 fontSize = fontSize,
                                 color = textColor
                             )
                         } else {
-                            RenderMathNodeCompose(item, textColor, fontSize)
+                            RenderMathNodeCompose(item, textColor, fontSize, inheritedBold, inheritedUpright)
                         }
                     }
                 }
@@ -1006,7 +1101,7 @@ object LatexFormulaRenderer {
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (node.base != null) {
-                        RenderMathNodeCompose(node.base, textColor, fontSize)
+                        RenderMathNodeCompose(node.base, textColor, fontSize, inheritedBold, inheritedUpright)
                     }
                     if (node.sub != null && node.sup != null) {
                         Column(
@@ -1014,8 +1109,8 @@ object LatexFormulaRenderer {
                             verticalArrangement = Arrangement.spacedBy(1.dp),
                             modifier = Modifier.padding(start = 1.dp)
                         ) {
-                            RenderMathNodeCompose(node.sup, textColor, scriptSize)
-                            RenderMathNodeCompose(node.sub, textColor, scriptSize)
+                            RenderMathNodeCompose(node.sup, textColor, scriptSize, inheritedBold, inheritedUpright)
+                            RenderMathNodeCompose(node.sub, textColor, scriptSize, inheritedBold, inheritedUpright)
                         }
                     } else if (node.sup != null) {
                         Box(
@@ -1023,7 +1118,7 @@ object LatexFormulaRenderer {
                                 .padding(start = 1.dp, bottom = 6.dp)
                                 .align(Alignment.Top)
                         ) {
-                            RenderMathNodeCompose(node.sup, textColor, scriptSize)
+                            RenderMathNodeCompose(node.sup, textColor, scriptSize, inheritedBold, inheritedUpright)
                         }
                     } else if (node.sub != null) {
                         Box(
@@ -1031,7 +1126,7 @@ object LatexFormulaRenderer {
                                 .padding(start = 1.dp, top = 6.dp)
                                 .align(Alignment.Bottom)
                         ) {
-                            RenderMathNodeCompose(node.sub, textColor, scriptSize)
+                            RenderMathNodeCompose(node.sub, textColor, scriptSize, inheritedBold, inheritedUpright)
                         }
                     }
                 }

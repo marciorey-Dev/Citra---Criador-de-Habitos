@@ -82,6 +82,7 @@ fun TimerScreen(
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showResetConfirmDialog by remember { mutableStateOf(false) }
     var showSelectCategoryBeforeStartDialog by remember { mutableStateOf(false) }
+    var showSwitchCategoryMidSessionDialog by remember { mutableStateOf(false) }
     var isCategoryTrashVisible by remember { mutableStateOf(false) }
     var categoryToDelete by remember { mutableStateOf<com.example.data.model.Category?>(null) }
     var isEditingTimeInline by remember { mutableStateOf(false) }
@@ -406,7 +407,7 @@ fun TimerScreen(
                 }
             }
 
-            // 2. IMMERSIVE CATEGORY TAG ABOVE DIAL (Fades in when active)
+            // 2. IMMERSIVE CATEGORY TAG ABOVE DIAL (Clickable to switch category mid-session)
             AnimatedVisibility(
                 visible = isSessionActive,
                 enter = fadeIn(tween(400)),
@@ -418,16 +419,19 @@ fun TimerScreen(
                     shadowElevation = 2.dp,
                     modifier = Modifier
                         .padding(bottom = 28.dp)
+                        .clip(CircleShape)
                         .border(
                             1.dp,
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.25f),
                             CircleShape
                         )
+                        .clickable { showSwitchCategoryMidSessionDialog = true }
+                        .testTag("timer_active_category_badge")
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 8.dp),
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
                             text = selectedCatObj?.emoji ?: if (pomodoroState.isStopwatchMode) "⏱️" else "🎯",
@@ -440,6 +444,12 @@ fun TimerScreen(
                             fontSize = 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                        Icon(
+                            imageVector = Icons.Default.ArrowDropDown,
+                            contentDescription = "Trocar categoria",
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f),
+                            modifier = Modifier.size(18.dp)
                         )
                     }
                 }
@@ -1326,14 +1336,14 @@ fun TimerScreen(
         )
     }
 
-    // Select Category Before Starting
-    if (showSelectCategoryBeforeStartDialog) {
+    // Switch Category Mid-Session Dialog
+    if (showSwitchCategoryMidSessionDialog) {
         AlertDialog(
-            onDismissRequest = { showSelectCategoryBeforeStartDialog = false },
+            onDismissRequest = { showSwitchCategoryMidSessionDialog = false },
             icon = null,
             title = {
                 Text(
-                    text = "Defina a Categoria",
+                    text = "Trocar Categoria da Sessão",
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.titleMedium
                 )
@@ -1341,7 +1351,68 @@ fun TimerScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text(
-                        "Toque em uma categoria para iniciar imediatamente:",
+                        "A sessão será contabilizada apenas na categoria ativa ao finalizar:",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        items(categories, key = { it.name }) { cat ->
+                            val isCurrent = pomodoroState.selectedCategory == cat.name
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isCurrent) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isCurrent) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier.clickable {
+                                    viewModel.setPomodoroCategory(cat.name)
+                                    showSwitchCategoryMidSessionDialog = false
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(cat.emoji, fontSize = 15.sp)
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = cat.name,
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isCurrent) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSwitchCategoryMidSessionDialog = false }) {
+                    Text("Fechar")
+                }
+            }
+        )
+    }
+
+    // Select Category Before Starting
+    if (showSelectCategoryBeforeStartDialog) {
+        AlertDialog(
+            onDismissRequest = { showSelectCategoryBeforeStartDialog = false },
+            icon = null,
+            title = {
+                Text(
+                    text = "Escolha a Categoria",
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        "Selecione uma categoria para iniciar a sessão:",
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )

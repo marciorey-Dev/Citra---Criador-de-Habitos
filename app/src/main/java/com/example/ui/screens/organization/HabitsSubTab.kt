@@ -824,6 +824,13 @@ fun AddHabitDialog(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    HabitFrequencySelector(
+                        frequencyDays = frequencyDays,
+                        onFrequencyChanged = { frequencyDays = it }
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
                     // Horário Fixo
                     Text(
                         text = "Horário Fixo:",
@@ -850,8 +857,14 @@ fun AddHabitDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            val freqSummary = when {
+                                frequencyDays.equals("ALL", ignoreCase = true) || frequencyDays.isBlank() -> "todo dia"
+                                frequencyDays.equals("ALTERNATE", ignoreCase = true) -> "dia sim, dia não"
+                                frequencyDays.trim() == "1,7" -> "aos fins de semana"
+                                else -> "nos dias selecionados"
+                            }
                             Text(
-                                text = "⏰ Notificar diariamente às: $reminderTime",
+                                text = "Notificar $freqSummary às: $reminderTime",
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = textColor
@@ -1176,6 +1189,13 @@ fun EditHabitDialog(
 
                     Spacer(modifier = Modifier.height(16.dp))
 
+                    HabitFrequencySelector(
+                        frequencyDays = frequencyDays,
+                        onFrequencyChanged = { frequencyDays = it }
+                    )
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
                     Text(
                         text = "Horário Fixo:",
                         fontSize = 12.sp,
@@ -1201,8 +1221,14 @@ fun EditHabitDialog(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
+                            val freqSummary = when {
+                                frequencyDays.equals("ALL", ignoreCase = true) || frequencyDays.isBlank() -> "todo dia"
+                                frequencyDays.equals("ALTERNATE", ignoreCase = true) -> "dia sim, dia não"
+                                frequencyDays.trim() == "1,7" -> "aos fins de semana"
+                                else -> "nos dias selecionados"
+                            }
                             Text(
-                                text = "⏰ Notificar diariamente às: $reminderTime",
+                                text = "Notificar $freqSummary às: $reminderTime",
                                 fontSize = 13.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = textColor
@@ -1379,11 +1405,23 @@ private fun HabitFrequencySelector(
     frequencyDays: String,
     onFrequencyChanged: (String) -> Unit
 ) {
+    val isDark = isAppDarkTheme()
+    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFAF5EE)
+    val cardBorder = if (isDark) Color(0xFF38322B) else Color(0xFFEDE3D7)
+    val textColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF1A1715)
+    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF5D544C)
+    val subTextColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF7D7268)
+    val activeBg = if (isDark) Color(0xFF1B3824) else Color(0xFFE8F7ED)
+    val activeBorder = if (isDark) Color(0xFF4ADE80) else Color(0xFF48BB78)
+    val activeText = if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
+
     var mode by remember(frequencyDays) {
+        val clean = frequencyDays.trim()
         mutableStateOf(
             when {
-                frequencyDays.equals("ALL", ignoreCase = true) || frequencyDays.isBlank() || frequencyDays.equals("Todos os dias", ignoreCase = true) -> "ALL"
-                frequencyDays.equals("ALTERNATE", ignoreCase = true) -> "ALTERNATE"
+                clean.equals("ALL", ignoreCase = true) || clean.isBlank() || clean.equals("Todos os dias", ignoreCase = true) -> "ALL"
+                clean.equals("ALTERNATE", ignoreCase = true) || clean.equals("ALTERNADO", ignoreCase = true) -> "ALTERNATE"
+                clean == "1,7" -> "WEEKENDS"
                 else -> "CUSTOM"
             }
         )
@@ -1405,49 +1443,82 @@ private fun HabitFrequencySelector(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Text("Frequência de Repetição:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            FilterChip(
-                selected = mode == "ALL",
-                onClick = {
-                    mode = "ALL"
-                    onFrequencyChanged("ALL")
-                },
-                label = { Text("Diário", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = mode == "ALTERNATE",
-                onClick = {
-                    mode = "ALTERNATE"
-                    onFrequencyChanged("ALTERNATE")
-                },
-                label = { Text("Dia sim, dia não", fontSize = 11.sp) }
-            )
-            FilterChip(
-                selected = mode == "CUSTOM",
-                onClick = {
-                    mode = "CUSTOM"
-                    val fallback = if (selectedDays.isEmpty()) "7" else selectedDays.joinToString(",")
-                    onFrequencyChanged(fallback)
-                },
-                label = { Text("Dias", fontSize = 11.sp) }
-            )
+        Text(
+            text = "Frequência:",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+            color = labelColor
+        )
+
+        val options = listOf(
+            "ALL" to "Todo dia",
+            "ALTERNATE" to "Dia sim, dia não",
+            "WEEKENDS" to "Fins de semana",
+            "CUSTOM" to "Selecionar dias"
+        )
+
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.chunked(2).forEach { rowOptions ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    rowOptions.forEach { (key, title) ->
+                        val isSelected = mode == key
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) activeBg else cardBg,
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) activeBorder else cardBorder
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(42.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .testTag("habit_freq_${key.lowercase()}")
+                                .clickable {
+                                    mode = key
+                                    when (key) {
+                                        "ALL" -> onFrequencyChanged("ALL")
+                                        "ALTERNATE" -> onFrequencyChanged("ALTERNATE")
+                                        "WEEKENDS" -> onFrequencyChanged("1,7")
+                                        "CUSTOM" -> {
+                                            val fallback = if (selectedDays.isEmpty()) "2,4,6" else selectedDays.sorted().joinToString(",")
+                                            onFrequencyChanged(fallback)
+                                        }
+                                    }
+                                }
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
+                            ) {
+                                Text(
+                                    text = title,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (isSelected) activeText else textColor,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (mode == "CUSTOM") {
             Text(
-                text = "Selecione os dias da semana (ex: todo sábado):",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                text = "Escolha os dias da semana:",
+                fontSize = 11.5.sp,
+                color = subTextColor
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 daysOfWeek.forEach { (dayInt, dayLabel) ->
                     val isDaySelected = selectedDays.contains(dayInt)
@@ -1462,11 +1533,13 @@ private fun HabitFrequencySelector(
                             onFrequencyChanged(newSet.sorted().joinToString(","))
                         },
                         shape = CircleShape,
-                        color = if (isDaySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (isDaySelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isDaySelected) MaterialTheme.colorScheme.primary else cardBg,
+                        border = BorderStroke(1.dp, if (isDaySelected) MaterialTheme.colorScheme.primary else cardBorder),
+                        contentColor = if (isDaySelected) MaterialTheme.colorScheme.onPrimary else textColor,
                         modifier = Modifier
                             .weight(1f)
-                            .height(36.dp)
+                            .height(38.dp)
+                            .testTag("habit_weekday_$dayInt")
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
@@ -1482,13 +1555,6 @@ private fun HabitFrequencySelector(
                 }
             }
         }
-
-        Text(
-            text = "📅 Vinculado ao Calendário: fica assinalado e tocará para sempre nos dias definidos. Apagar o hábito remove os agendamentos.",
-            fontSize = 10.5.sp,
-            color = MaterialTheme.colorScheme.primary,
-            lineHeight = 14.sp
-        )
     }
 }
 

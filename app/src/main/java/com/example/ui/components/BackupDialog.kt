@@ -30,7 +30,8 @@ import org.json.JSONObject
 fun BackupDialog(
     onExportBackup: suspend () -> String,
     onRestoreBackup: (String) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    onPrepareBackupFile: (suspend () -> java.io.File?)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -38,6 +39,54 @@ fun BackupDialog(
     var isBusy by remember { mutableStateOf(false) }
     var jsonInput by remember { mutableStateOf("") }
     var showErrorDialog by remember { mutableStateOf(false) }
+
+    suspend fun resolveReadyFile(): java.io.File? {
+        val provided = onPrepareBackupFile?.invoke()
+        if (provided != null && provided.exists() && provided.length() > 0L) return provided
+        val json = onExportBackup()
+        return withContext(Dispatchers.IO) {
+            try {
+                val fallback = java.io.File(context.cacheDir, "citra_ready_backup.json")
+                fallback.writeText(json, Charsets.UTF_8)
+                fallback
+            } catch (_: Exception) {
+                null
+            }
+        }
+    }
+
+    val saveFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isBusy = true
+                val savedOk = withContext(Dispatchers.IO) {
+                    try {
+                        val readyFile = resolveReadyFile()
+                        if (readyFile != null && readyFile.exists()) {
+                            context.contentResolver.openOutputStream(uri)?.use { out ->
+                                readyFile.inputStream().use { input ->
+                                    input.copyTo(out)
+                                }
+                            }
+                            true
+                        } else {
+                            false
+                        }
+                    } catch (_: Exception) {
+                        false
+                    }
+                }
+                isBusy = false
+                if (savedOk) {
+                    Toast.makeText(context, "Backup salvo no telefone com sucesso!", Toast.LENGTH_SHORT).show()
+                } else {
+                    Toast.makeText(context, "Não foi possível salvar o arquivo de backup.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -82,11 +131,11 @@ fun BackupDialog(
         text = {
             Column(
                 modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 if (!isRestoreMode) {
                     Text(
-                        text = "Exporte todos os seus dados (Tarefas, Hábitos, Sessões de Foco/Estatísticas, Calendário, Notas normais/arquivadas/lixeira e versões, Finanças e notas vinculadas, Categorias, Conquistas, Nome de Usuário e Configurações) em um arquivo JSON completo.",
+                        text = "Exporte todos os seus dados (Tarefas, Hábitos, Sessões de Foco/Estatísticas, Calendário, Notas normais/arquivadas/lixeira e versões, Finanças e notas vinculadas, Categorias, Conquistas, Nome de Usuário e Configurações) em um arquivo JSON pronto e completo.",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -100,7 +149,12 @@ fun BackupDialog(
                             modifier = Modifier.padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("📁", fontSize = 20.sp)
+                            Icon(
+                                imageVector = Icons.Default.Folder,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                modifier = Modifier.size(22.dp)
+                            )
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
@@ -111,7 +165,7 @@ fun BackupDialog(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "As anotações são arquivos Markdown (.md) independentes gravados em 'Documentos/Citra Docs/' no armazenamento do seu aparelho. Elas não dependem do banco de dados e nunca são perdidas.",
+                                    text = "As anotações são arquivos Markdown (.md) independentes gravados em 'Documentos/Citra Docs/' no armazenamento do seu aparelho. O backup completo fica pré-preparado em arquivo local para exportação instantânea.",
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f),
                                     lineHeight = 15.sp
@@ -142,19 +196,53 @@ fun BackupDialog(
                         Text("Carregar Arquivo de Backup (.txt / .json)")
                     }
 
-                    // Button 2: Exportar e Compartilhar
+                    // Button 2: Salvar Arquivo Direto no Telefone (.json)
+                    Button(
+                        onClick = {
+                            val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmm", java.util.Locale.US)
+                                .format(java.util.Date())
+                            saveFileLauncher.launch("Citra_Backup_$stamp.json")
+                        },
+                        enabled = !isBusy,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        ),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(Icons.Default.SaveAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Salvar Arquivo no Telefone (.json)")
+                    }
+
+                    // Button 3: Exportar e Compartilhar via arquivo (sem gargalo de texto em memória)
                     OutlinedButton(
                         onClick = {
                             scope.launch {
                                 isBusy = true
-                                val json = withContext(Dispatchers.IO) { onExportBackup() }
+                                val readyFile = withContext(Dispatchers.IO) { resolveReadyFile() }
                                 isBusy = false
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "application/json"
-                                    putExtra(Intent.EXTRA_SUBJECT, "Citra_Backup.json")
-                                    putExtra(Intent.EXTRA_TEXT, json)
+                                if (readyFile != null && readyFile.exists()) {
+                                    try {
+                                        val uri = androidx.core.content.FileProvider.getUriForFile(
+                                            context,
+                                            "${context.packageName}.fileprovider",
+                                            readyFile
+                                        )
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "application/json"
+                                            putExtra(Intent.EXTRA_SUBJECT, "Citra_Backup.json")
+                                            putExtra(Intent.EXTRA_STREAM, uri)
+                                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, "Compartilhar Arquivo de Backup"))
+                                    } catch (_: Exception) {
+                                        Toast.makeText(context, "Erro ao abrir compartilhamento do arquivo.", Toast.LENGTH_SHORT).show()
+                                    }
+                                } else {
+                                    Toast.makeText(context, "Erro ao preparar arquivo de backup.", Toast.LENGTH_SHORT).show()
                                 }
-                                context.startActivity(Intent.createChooser(shareIntent, "Compartilhar / Salvar Backup JSON"))
                             }
                         },
                         enabled = !isBusy,
@@ -163,19 +251,30 @@ fun BackupDialog(
                     ) {
                         Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Exportar e Compartilhar Backup")
+                        Text("Compartilhar Arquivo de Backup")
                     }
 
-                    // Button 3: Copiar JSON
+                    // Button 4: Copiar JSON
                     OutlinedButton(
                         onClick = {
                             scope.launch {
                                 isBusy = true
-                                val json = withContext(Dispatchers.IO) { onExportBackup() }
+                                val readyFile = withContext(Dispatchers.IO) { resolveReadyFile() }
+                                val json = withContext(Dispatchers.IO) {
+                                    try {
+                                        readyFile?.readText(Charsets.UTF_8) ?: onExportBackup()
+                                    } catch (_: Exception) {
+                                        onExportBackup()
+                                    }
+                                }
                                 isBusy = false
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                clipboard.setPrimaryClip(ClipData.newPlainText("Citra Backup", json))
-                                Toast.makeText(context, "Backup copiado para a área de transferência!", Toast.LENGTH_SHORT).show()
+                                if (json.length > 450_000) {
+                                    Toast.makeText(context, "Backup muito grande para copiar na área de transferência. Use 'Salvar Arquivo no Telefone'.", Toast.LENGTH_LONG).show()
+                                } else {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                                    clipboard.setPrimaryClip(ClipData.newPlainText("Citra Backup", json))
+                                    Toast.makeText(context, "Backup copiado para a área de transferência!", Toast.LENGTH_SHORT).show()
+                                }
                             }
                         },
                         enabled = !isBusy,
@@ -187,7 +286,7 @@ fun BackupDialog(
                         Text("Copiar JSON do Backup")
                     }
 
-                    // Button 4: Colar JSON manualmente
+                    // Button 5: Colar JSON manualmente
                     OutlinedButton(
                         onClick = { isRestoreMode = true },
                         shape = RoundedCornerShape(12.dp),

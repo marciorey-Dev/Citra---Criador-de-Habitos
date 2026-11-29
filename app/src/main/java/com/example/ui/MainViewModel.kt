@@ -33,6 +33,9 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -261,6 +264,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         preferencesManager.setDefaultStartTab(tab)
     }
 
+    val stickyNoteToolbar: StateFlow<Boolean> = preferencesManager.stickyNoteToolbar
+    fun setStickyNoteToolbar(enabled: Boolean) {
+        preferencesManager.setStickyNoteToolbar(enabled)
+    }
+
     fun setKeepScreenOn(enabled: Boolean) {
         preferencesManager.setKeepScreenOn(enabled)
     }
@@ -326,12 +334,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    private val _navigateToHomeForTutorial = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val navigateToHomeForTutorial: SharedFlow<Unit> = _navigateToHomeForTutorial.asSharedFlow()
+
     fun resetAllTutorials() {
         preferencesManager.resetAllTutorials()
         _activeTutorial.value = null
         viewModelScope.launch {
             _userMessage.emit("Tutoriais redefinidos! Serão exibidos ao navegar pelas áreas.")
         }
+    }
+
+    fun reactivateTutorialsFromHome() {
+        preferencesManager.resetAllTutorials()
+        _activeTutorial.value = null
+        _navigateToHomeForTutorial.tryEmit(Unit)
     }
 
     fun setThemeMode(dark: Boolean?) {
@@ -413,12 +430,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val unlockedAchievementsCount: StateFlow<Int> = repository.unlockedAchievementsCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
-    // Flexible Pomodoro State (remembers last used session size)
+    // Flexible Pomodoro State (remembers last used session configuration and always requires picking a category)
     private val _pomodoroState = MutableStateFlow(
         FlexiblePomodoroState(
             focusMinutes = preferencesManager.lastUsedFocusMinutes.value,
+            breakMinutes = preferencesManager.lastUsedBreakMinutes.value,
+            totalCycles = preferencesManager.lastUsedTotalCycles.value,
+            isStopwatchMode = preferencesManager.lastUsedIsStopwatch.value,
             remainingSeconds = preferencesManager.lastUsedFocusMinutes.value * 60,
-            totalPhaseSeconds = preferencesManager.lastUsedFocusMinutes.value * 60
+            totalPhaseSeconds = preferencesManager.lastUsedFocusMinutes.value * 60,
+            selectedCategory = ""
         )
     )
     val pomodoroState: StateFlow<FlexiblePomodoroState> = _pomodoroState.asStateFlow()
@@ -721,6 +742,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _transientExternalDocToOpen.value = null
     }
 
+    private val readyBackupMutex = Mutex()
+    private val readyBackupFile: File by lazy {
+        val dir = File(getApplication<Application>().cacheDir, "ready_backups").apply { mkdirs() }
+        File(dir, "citra_backup_ready.json")
+    }
+    @Volatile
+    private var isReadyBackupDirty = true
+    private var readyBackupRefreshJob: Job? = null
+
     init {
         preferencesManager.checkDailyRandomColor()
         NotificationHelper.initNotificationChannels(application)
@@ -742,7 +772,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .launchIn(viewModelScope)
     }
 
+    private fun scheduleReadyBackupRefresh(delayMs: Long = 1000L) {
+        readyBackupRefreshJob?.cancel()
+        readyBackupRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+            delay(delayMs)
+            buildAndWriteReadyBackupFileLocked()
+        }
+    }
+
+    private suspend fun buildAndWriteReadyBackupFileLocked(): File? = readyBackupMutex.withLock {
+        withContext(Dispatchers.IO) {
+            try {
+                val json = BackupManager.exportAppBackupJson(database)
+                val parent = readyBackupFile.parentFile?.apply { mkdirs() }
+                val tmp = File(parent, "citra_backup_ready.json.tmp")
+                tmp.writeText(json, Charsets.UTF_8)
+                if (readyBackupFile.exists()) {
+                    readyBackupFile.delete()
+                }
+                if (!tmp.renameTo(readyBackupFile)) {
+                    readyBackupFile.writeText(json, Charsets.UTF_8)
+                    tmp.delete()
+                }
+                isReadyBackupDirty = false
+                readyBackupFile
+            } catch (_: Throwable) {
+                if (readyBackupFile.exists() && readyBackupFile.length() > 2L) readyBackupFile else null
+            }
+        }
+    }
+
+    suspend fun prepareReadyBackupFile(): File? {
+        if (!isReadyBackupDirty && readyBackupFile.exists() && readyBackupFile.length() > 2L) {
+            return readyBackupFile
+        }
+        return buildAndWriteReadyBackupFileLocked()
+    }
+
     fun triggerAutoBackup() {
+        isReadyBackupDirty = true
+        scheduleReadyBackupRefresh(delayMs = 800L)
         com.example.util.CitraPersistenceQueue.scheduleSnapshotSave {
             com.example.data.backup.AutoDeviceStorageManager.saveFullAppSnapshot(
                 context = getApplication(),
@@ -913,7 +982,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         totalPhaseSeconds = totalSec,
                         isRunning = false,
                         isPaused = false,
-                        selectedCategory = snapshot.selectedCategory
+                        selectedCategory = ""
                     )
                 }
                 TimerForegroundService.stop(getApplication())
@@ -926,7 +995,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val snap = preferencesManager.loadTimerSnapshot()
         if (snap == null) {
             val cur = _pomodoroState.value
-            if (cur.isRunning || cur.isPaused) {
+            if (cur.isRunning || cur.isPaused || cur.currentPhase == PomodoroPhase.BREAK) {
                 timerJob?.cancel()
                 timerJob = null
                 timerTargetEndTimeMillis = 0L
@@ -941,7 +1010,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         currentPhase = PomodoroPhase.FOCUS,
                         currentCycle = 1,
                         remainingSeconds = sec,
-                        totalPhaseSeconds = sec
+                        totalPhaseSeconds = sec,
+                        selectedCategory = ""
                     )
                 }
             }
@@ -1049,6 +1119,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setBreakDuration(minutes: Int) {
         val safe = minutes.coerceIn(5, 25)
+        preferencesManager.saveLastUsedBreakMinutes(safe)
         _pomodoroState.update { current ->
             if (current.isRunning) current
             else {
@@ -1064,11 +1135,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setTotalCycles(cycles: Int) {
         val safe = cycles.coerceIn(1, 8)
+        preferencesManager.saveLastUsedTotalCycles(safe)
         _pomodoroState.update { it.copy(totalCycles = safe) }
     }
 
     fun setPomodoroCategory(category: String) {
         _pomodoroState.update { it.copy(selectedCategory = category) }
+        val updated = _pomodoroState.value
+        if (updated.isRunning || updated.isPaused || updated.currentPhase == PomodoroPhase.BREAK) {
+            persistTimerState(isCompletedProcessed = false)
+            TimerForegroundService.syncWithSnapshot(getApplication())
+        }
     }
 
     fun linkTaskToPomodoro(task: Task?) {
@@ -1099,6 +1176,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (current.isRunning || current.isPaused) return
         vibrate(25)
         val nextMode = !current.isStopwatchMode
+        preferencesManager.saveLastUsedIsStopwatch(nextMode)
         val sec = current.focusMinutes * 60
         _pomodoroState.update {
             it.copy(
@@ -1257,7 +1335,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 currentPhase = PomodoroPhase.FOCUS,
                 currentCycle = 1,
                 remainingSeconds = sec,
-                totalPhaseSeconds = sec
+                totalPhaseSeconds = sec,
+                selectedCategory = ""
             )
         }
         preferencesManager.clearTimerSnapshot()
@@ -3030,6 +3109,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         database.financeDao().getActiveEntries()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    init {
+        @Suppress("OPT_IN_USAGE")
+        combine(tasks, habits, notes, focusSessions, financeEntries) { _, _, _, _, _ -> Unit }
+            .debounce(1500L)
+            .onEach {
+                isReadyBackupDirty = true
+                scheduleReadyBackupRefresh(delayMs = 400L)
+            }
+            .launchIn(viewModelScope)
+    }
+
     val financeNoteLinks: StateFlow<List<FinanceNoteLink>> =
         database.financeDao().getAllLinks()
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -3074,6 +3164,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setFinancesEnabled(enabled: Boolean) {
         preferencesManager.setFinancesEnabled(enabled)
+        if (!enabled && preferencesManager.defaultStartTab.value == "FINANCES") {
+            preferencesManager.setDefaultStartTab("HOME")
+        }
         com.example.data.backup.FinanceLinkWorker.syncSchedule(getApplication(), enabled)
         if (enabled) {
             ensureDefaultFinanceCategories()

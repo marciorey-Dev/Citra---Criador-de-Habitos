@@ -230,8 +230,14 @@ class AlarmRingService : Service() {
                 putExtra(NotificationHelper.EXTRA_HABIT_ID, habitId)
             }
         } else {
+            val targetArea = when (type) {
+                NotificationHelper.TYPE_POMODORO -> NotificationHelper.NAV_AREA_TIMER
+                NotificationHelper.TYPE_HABIT, NotificationHelper.TYPE_HABIT_MISSED -> NotificationHelper.NAV_AREA_HABITS
+                else -> NotificationHelper.NAV_AREA_TASKS
+            }
             Intent(this, MainActivity::class.java).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                putExtra(NotificationHelper.EXTRA_TARGET_NAV_AREA, targetArea)
                 if (type == NotificationHelper.TYPE_POMODORO) {
                     putExtra(NotificationHelper.EXTRA_OPEN_TIMER_TAB, true)
                 }

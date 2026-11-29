@@ -11,6 +11,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -42,6 +47,7 @@ import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -52,9 +58,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -191,14 +199,23 @@ fun FullScreenNoteEditor(
         mutableStateOf(initialMode)
     }
 
+    val stickyNoteToolbar by preferencesManager.stickyNoteToolbar.collectAsState(initial = true)
     val bodyFocusRequester = remember { FocusRequester() }
     val isDark = isAppDarkTheme()
-    val paperColors = remember(noteColor, isDark, isPinned) {
-        PaperNotePalette.resolvePaperColors(noteColor, isDark, isPinned)
+    val appThemePrimary = MaterialTheme.colorScheme.primary
+    val paperColors = remember(noteColor, isDark, isPinned, appThemePrimary) {
+        PaperNotePalette.resolvePaperColors(noteColor, isDark, isPinned, appThemePrimary)
     }
+    val resolvedAccentColor = paperColors.accentColor
+    val noteColorScheme = MaterialTheme.colorScheme.copy(
+        primary = resolvedAccentColor,
+        primaryContainer = resolvedAccentColor.copy(alpha = 0.16f),
+        onPrimaryContainer = if (isDark) resolvedAccentColor.copy(alpha = 0.95f) else lerp(resolvedAccentColor, Color.Black, 0.35f),
+        secondary = resolvedAccentColor
+    )
     val isDarkBg = bgUri != null || isDark
     val textColor = if (bgUri != null) Color.White else if (isDark) DarkTextPrimary else Slate900
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val primaryColor = resolvedAccentColor
 
     // Auto-scroll on typing removed: screen remains stationary while user types.
 
@@ -700,6 +717,7 @@ fun FullScreenNoteEditor(
     // Media Replacement State
     var tokenToReplaceForImage by remember { mutableStateOf<MediaTokenInfo?>(null) }
     var tokenToReplaceForAudio by remember { mutableStateOf<MediaTokenInfo?>(null) }
+    var pendingReadingMediaReplaceCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
 
     val replaceImagePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetContent()
@@ -710,10 +728,13 @@ fun FullScreenNoteEditor(
                 pushHistory()
                 val targetToken = tokenToReplaceForImage
                 val targetIdx = blockIndexToReplaceForImage
+                val readingCb = pendingReadingMediaReplaceCallback
                 if (targetToken != null) {
-                    val newToken = targetToken.rawMatch.replace(targetToken.url, savedPath)
-                    val newText = editorValue.text.replace(targetToken.rawMatch, newToken)
+                    val newToken = ObsidianMarkdownEngine.buildUpdatedImageToken(targetToken, newUrl = savedPath)
+                    val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, targetToken, newToken)
                     editorValue = editorValue.copy(text = newText)
+                } else if (readingCb != null) {
+                    readingCb(savedPath)
                 } else if (targetIdx != null && targetIdx in readingBlocks.indices) {
                     val currentBlock = readingBlocks[targetIdx]
                     if (currentBlock is ImageBlock) {
@@ -729,6 +750,7 @@ fun FullScreenNoteEditor(
         }
         tokenToReplaceForImage = null
         blockIndexToReplaceForImage = null
+        pendingReadingMediaReplaceCallback = null
     }
 
     val replaceAudioPickerLauncher = rememberLauncherForActivityResult(
@@ -740,10 +762,13 @@ fun FullScreenNoteEditor(
                 pushHistory()
                 val targetToken = tokenToReplaceForAudio
                 val targetIdx = blockIndexToReplaceForAudio
+                val readingCb = pendingReadingMediaReplaceCallback
                 if (targetToken != null) {
-                    val newToken = targetToken.rawMatch.replace(targetToken.url, savedPath)
-                    val newText = editorValue.text.replace(targetToken.rawMatch, newToken)
+                    val newToken = ObsidianMarkdownEngine.buildUpdatedAudioToken(targetToken, newUrl = savedPath)
+                    val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, targetToken, newToken)
                     editorValue = editorValue.copy(text = newText)
+                } else if (readingCb != null) {
+                    readingCb(savedPath)
                 } else if (targetIdx != null && targetIdx in readingBlocks.indices) {
                     val currentBlock = readingBlocks[targetIdx]
                     if (currentBlock is AudioBlock) {
@@ -759,6 +784,7 @@ fun FullScreenNoteEditor(
         }
         tokenToReplaceForAudio = null
         blockIndexToReplaceForAudio = null
+        pendingReadingMediaReplaceCallback = null
     }
 
     val recordAudioPermissionLauncher = rememberLauncherForActivityResult(
@@ -851,10 +877,28 @@ fun FullScreenNoteEditor(
         }
     }
 
+    MaterialTheme(colorScheme = noteColorScheme) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         containerColor = if (bgUri != null) Color.Black else MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
+        floatingActionButton = {
+            if (editorMode == NoteEditorMode.READING) {
+                FloatingActionButton(
+                    onClick = { switchEditorMode(NoteEditorMode.LIVE_PREVIEW) },
+                    containerColor = primaryColor,
+                    contentColor = Color.White,
+                    modifier = Modifier
+                        .navigationBarsPadding()
+                        .testTag("reading_mode_edit_fab")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Modo Edição"
+                    )
+                }
+            }
+        },
         topBar = {
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -955,7 +999,7 @@ fun FullScreenNoteEditor(
                             onClick = { showColorPickerDialog = true },
                             modifier = Modifier.size(42.dp).testTag("note_editor_color_btn")
                         ) {
-                            val activeColorOpt = PaperNotePalette.findColorOption(noteColor)
+                            val activeColorOpt = PaperNotePalette.findColorOption(noteColor, appThemePrimary)
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.Default.Palette,
@@ -1203,10 +1247,10 @@ fun FullScreenNoteEditor(
 
             val density = LocalDensity.current
 
-            LaunchedEffect(noteScrollState, editorMode) {
+            LaunchedEffect(noteScrollState, editorMode, stickyNoteToolbar) {
                 isTopToolbarVisible = true
                 previousScrollValue = noteScrollState.value
-                if (editorMode == NoteEditorMode.READING) {
+                if (editorMode == NoteEditorMode.READING || stickyNoteToolbar) {
                     return@LaunchedEffect
                 }
                 snapshotFlow { noteScrollState.value }
@@ -1387,217 +1431,668 @@ fun FullScreenNoteEditor(
                         .testTag("note_full_title_input")
                 )
 
-                // 3. Interactive Media Widgets Strip in Live Preview (WhatsApp Audio & Resizable Images)
-                if (parsedMediaTokens.isNotEmpty() && editorMode == NoteEditorMode.LIVE_PREVIEW) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        for (token in parsedMediaTokens) {
-                            if (token.isAudio) {
-                                ObsidianWhatsAppAudioPlayer(
-                                    token = token,
-                                    onUpdateTitle = { newTitle ->
-                                        pushHistory()
-                                        val newToken = "[audio:$newTitle](${token.url})"
-                                        val newText = editorValue.text.replace(token.rawMatch, newToken)
-                                        editorValue = editorValue.copy(text = newText)
-                                    },
-                                    onReplace = {
-                                        tokenToReplaceForAudio = token
-                                        replaceAudioPickerLauncher.launch("audio/*")
-                                    },
-                                    onDelete = {
-                                        pushHistory()
-                                        val newText = editorValue.text.replace(token.rawMatch, "").replace("\n\n\n", "\n\n")
-                                        editorValue = editorValue.copy(text = newText)
-                                    }
-                                )
-                            } else {
-                                ObsidianSideBySideImageWidget(
-                                    token = token,
-                                    isDarkBg = isDarkBg,
-                                    onClickFullscreen = { fullscreenImageUrl = token.url },
-                                    onReplace = {
-                                        tokenToReplaceForImage = token
-                                        replaceImagePickerLauncher.launch("image/*")
-                                    },
-                                    onChangeWidth = { newWidth ->
-                                        pushHistory()
-                                        val sidePart = if (token.sideText.isNotEmpty()) {
-                                            val enc = token.sideText.replace("\n", "<br>").replace("|", "&#124;")
-                                            "|side:$enc"
-                                        } else ""
-                                        val altPrefix = if (token.titleOrAlt.isNotEmpty()) "${token.titleOrAlt}|" else ""
-                                        val newToken = "![$altPrefix${token.alignment}|$newWidth%$sidePart](${token.url})"
-                                        val newText = editorValue.text.replace(token.rawMatch, newToken)
-                                        editorValue = editorValue.copy(text = newText)
-                                    },
-                                    onChangeAlign = { newAlign ->
-                                        pushHistory()
-                                        val sidePart = if (token.sideText.isNotEmpty()) {
-                                            val enc = token.sideText.replace("\n", "<br>").replace("|", "&#124;")
-                                            "|side:$enc"
-                                        } else ""
-                                        val altPrefix = if (token.titleOrAlt.isNotEmpty()) "${token.titleOrAlt}|" else ""
-                                        val newToken = "![$altPrefix$newAlign|${token.widthPercent}%$sidePart](${token.url})"
-                                        val newText = editorValue.text.replace(token.rawMatch, newToken)
-                                        editorValue = editorValue.copy(text = newText)
-                                    },
-                                    onChangeSideText = { newSideText ->
-                                        pushHistory()
-                                        val sidePart = if (newSideText.isNotEmpty()) {
-                                            val enc = newSideText.replace("\n", "<br>").replace("|", "&#124;")
-                                            "|side:$enc"
-                                        } else ""
-                                        val altPrefix = if (token.titleOrAlt.isNotEmpty()) "${token.titleOrAlt}|" else ""
-                                        val newToken = "![$altPrefix${token.alignment}|${token.widthPercent}%$sidePart](${token.url})"
-                                        val newText = editorValue.text.replace(token.rawMatch, newToken)
-                                        editorValue = editorValue.copy(text = newText)
-                                    },
-                                    onDelete = {
-                                        pushHistory()
-                                        val newText = editorValue.text.replace(token.rawMatch, "").replace("\n\n\n", "\n\n")
-                                        editorValue = editorValue.copy(text = newText)
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                // 4. Content Area: Mode Live Preview OR Modo Leitura (Interactive UI Editing & Drag/Drop Reordering)
+                // 4. Content Area: Mode Live Preview OR Modo Leitura
                 when (editorMode) {
                     NoteEditorMode.LIVE_PREVIEW -> {
-                        // OBSIDIAN LIVE PREVIEW: Unified Continuous Text with active line syntax reveal & rich styling
-                        BasicTextField(
-                            value = editorValue,
-                            onValueChange = { rawNewVal ->
-                                if (isHistoryApplying) {
-                                    isHistoryApplying = false
-                                    editorValue = rawNewVal
-                                    return@BasicTextField
+                        // OBSIDIAN LIVE PREVIEW: Continuous interleaved text segments & media at original positions
+                        val sortedMediaTokens = remember(parsedMediaTokens) {
+                            parsedMediaTokens.sortedBy { it.startOffset }
+                        }
+                        val editorSegments = remember(editorValue.text, sortedMediaTokens) {
+                            val list = mutableListOf<EditorTextSegment>()
+                            var cursor = 0
+                            for (tok in sortedMediaTokens) {
+                                val s = tok.startOffset.coerceIn(cursor, editorValue.text.length)
+                                val e = tok.endOffset.coerceIn(s, editorValue.text.length)
+                                list.add(EditorTextSegment(cursor, s))
+                                cursor = e
+                            }
+                            list.add(EditorTextSegment(cursor, editorValue.text.length))
+                            list
+                        }
+
+                        Column(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            editorSegments.forEachIndexed { segIdx, seg ->
+                                val rawStart = seg.start.coerceIn(0, editorValue.text.length)
+                                val rawEnd = seg.end.coerceIn(rawStart, editorValue.text.length)
+                                var dispStart = rawStart
+                                var dispEnd = rawEnd
+                                if (segIdx > 0 && dispStart < dispEnd && editorValue.text[dispStart] == '\n') {
+                                    dispStart++
                                 }
-                                val newVal = ObsidianMarkdownEngine.handleNewlineAutoContinue(editorValue, rawNewVal)
-                                if (newVal.text != editorValue.text) {
-                                    val now = System.currentTimeMillis()
-                                    val textDiff = kotlin.math.abs(newVal.text.length - editorValue.text.length)
-                                    val isWordBoundary = newVal.text.endsWith(" ") || newVal.text.endsWith("\n") ||
-                                                           newVal.text.endsWith(".") || newVal.text.endsWith(",") ||
-                                                           newVal.text.endsWith(";") || newVal.text.endsWith(":")
-                                    val isTimeElapsed = (now - lastTypingTime) > 600L
-                                    val isLargeChange = textDiff > 1
+                                if (segIdx < editorSegments.lastIndex && dispEnd > dispStart && editorValue.text[dispEnd - 1] == '\n') {
+                                    dispEnd--
+                                }
+                                if (dispStart > dispEnd) dispStart = dispEnd
 
-                                    if (undoStack.isEmpty() || isWordBoundary || isTimeElapsed || isLargeChange) {
-                                        val maxHistory = if (newVal.text.length > 20_000) 15 else 80
-                                        if (undoStack.isEmpty() || undoStack.last().text != editorValue.text) {
-                                            undoStack.add(editorValue)
-                                            while (undoStack.size > maxHistory) undoStack.removeAt(0)
-                                        }
-                                        redoStack.clear()
-                                        lastSnapshotValue = newVal
+                                val cursorInsideSeg = editorValue.selection.start in rawStart..rawEnd &&
+                                    editorValue.selection.end in rawStart..rawEnd
+                                val shouldRenderField = (dispEnd > dispStart) ||
+                                    (segIdx == editorSegments.lastIndex) ||
+                                    cursorInsideSeg
+
+                                if (shouldRenderField) {
+                                    val segText = editorValue.text.substring(dispStart, dispEnd)
+                                    val localSel = if (cursorInsideSeg) {
+                                        TextRange(
+                                            (editorValue.selection.start - dispStart).coerceIn(0, segText.length),
+                                            (editorValue.selection.end - dispStart).coerceIn(0, segText.length)
+                                        )
+                                    } else {
+                                        TextRange(segText.length)
                                     }
-                                    lastTypingTime = now
+                                    val localFieldVal = TextFieldValue(text = segText, selection = localSel)
+                                    val vtSel = if (cursorInsideSeg) localSel else TextRange(-1)
 
-                                    // Detect single-line checklist toggles in live preview mode without allocating line lists on large pastes
-                                    if (textDiff in 1..6 && newVal.text.length < 30_000 && editorValue.text.length < 30_000) {
-                                        val oldLines = editorValue.text.lines()
-                                        val newLines = newVal.text.lines()
-                                        if (oldLines.size == newLines.size) {
-                                            for (i in oldLines.indices) {
-                                                val o = oldLines[i].trim()
-                                                val n = newLines[i].trim()
-                                                if (o != n) {
-                                                    val oChecked = o.startsWith("- [x]", ignoreCase = true) || o.startsWith("* [x]", ignoreCase = true)
-                                                    val nChecked = n.startsWith("- [x]", ignoreCase = true) || n.startsWith("* [x]", ignoreCase = true)
-                                                    val oUnchecked = o.startsWith("- [ ]") || o.startsWith("* [ ]")
-                                                    val nUnchecked = n.startsWith("- [ ]") || n.startsWith("* [ ]")
-                                                    if (oUnchecked && nChecked) {
-                                                        val text = n.substring(5).removePrefix("~~").removeSuffix("~~").trim()
-                                                        onToggleChecklistTaskSync?.invoke(text, true)
-                                                    } else if (oChecked && nUnchecked) {
-                                                        val text = n.substring(5).removePrefix("~~").removeSuffix("~~").trim()
-                                                        onToggleChecklistTaskSync?.invoke(text, false)
+                                    BasicTextField(
+                                        value = localFieldVal,
+                                        onValueChange = { rawLocalVal ->
+                                            if (isHistoryApplying) {
+                                                isHistoryApplying = false
+                                                val restoredText = editorValue.text.substring(0, dispStart) + rawLocalVal.text + editorValue.text.substring(dispEnd)
+                                                val restoredSel = TextRange(
+                                                    (dispStart + rawLocalVal.selection.start).coerceIn(0, restoredText.length),
+                                                    (dispStart + rawLocalVal.selection.end).coerceIn(0, restoredText.length)
+                                                )
+                                                editorValue = TextFieldValue(restoredText, restoredSel)
+                                                return@BasicTextField
+                                            }
+                                            val rawGlobalText = editorValue.text.substring(0, dispStart) + rawLocalVal.text + editorValue.text.substring(dispEnd)
+                                            val rawGlobalSel = TextRange(
+                                                (dispStart + rawLocalVal.selection.start).coerceIn(0, rawGlobalText.length),
+                                                (dispStart + rawLocalVal.selection.end).coerceIn(0, rawGlobalText.length)
+                                            )
+                                            val rawNewVal = TextFieldValue(rawGlobalText, rawGlobalSel)
+                                            val newVal = ObsidianMarkdownEngine.handleNewlineAutoContinue(editorValue, rawNewVal)
+                                            if (newVal.text != editorValue.text) {
+                                                val now = System.currentTimeMillis()
+                                                val textDiff = kotlin.math.abs(newVal.text.length - editorValue.text.length)
+                                                val isWordBoundary = newVal.text.endsWith(" ") || newVal.text.endsWith("\n") ||
+                                                    newVal.text.endsWith(".") || newVal.text.endsWith(",") ||
+                                                    newVal.text.endsWith(";") || newVal.text.endsWith(":")
+                                                val isTimeElapsed = (now - lastTypingTime) > 600L
+                                                val isLargeChange = textDiff > 1
+
+                                                if (undoStack.isEmpty() || isWordBoundary || isTimeElapsed || isLargeChange) {
+                                                    val maxHistory = if (newVal.text.length > 20_000) 15 else 80
+                                                    if (undoStack.isEmpty() || undoStack.last().text != editorValue.text) {
+                                                        undoStack.add(editorValue)
+                                                        while (undoStack.size > maxHistory) undoStack.removeAt(0)
+                                                    }
+                                                    redoStack.clear()
+                                                    lastSnapshotValue = newVal
+                                                }
+                                                lastTypingTime = now
+
+                                                if (textDiff in 1..6 && newVal.text.length < 30_000 && editorValue.text.length < 30_000) {
+                                                    val oldLines = editorValue.text.lines()
+                                                    val newLines = newVal.text.lines()
+                                                    if (oldLines.size == newLines.size) {
+                                                        for (i in oldLines.indices) {
+                                                            val o = oldLines[i].trim()
+                                                            val n = newLines[i].trim()
+                                                            if (o != n) {
+                                                                val oChecked = o.startsWith("- [x]", ignoreCase = true) || o.startsWith("* [x]", ignoreCase = true)
+                                                                val nChecked = n.startsWith("- [x]", ignoreCase = true) || n.startsWith("* [x]", ignoreCase = true)
+                                                                val oUnchecked = o.startsWith("- [ ]") || o.startsWith("* [ ]")
+                                                                val nUnchecked = n.startsWith("- [ ]") || n.startsWith("* [ ]")
+                                                                if (oUnchecked && nChecked) {
+                                                                    val text = n.substring(5).removePrefix("~~").removeSuffix("~~").trim()
+                                                                    onToggleChecklistTaskSync?.invoke(text, true)
+                                                                } else if (oChecked && nUnchecked) {
+                                                                    val text = n.substring(5).removePrefix("~~").removeSuffix("~~").trim()
+                                                                    onToggleChecklistTaskSync?.invoke(text, false)
+                                                                }
+                                                            }
+                                                        }
                                                     }
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-                                editorValue = newVal
-                            },
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(
-                                color = textColor,
-                                fontSize = 16.sp,
-                                lineHeight = 26.sp
-                            ),
-                            keyboardOptions = KeyboardOptions(
-                                capitalization = KeyboardCapitalization.Sentences,
-                                keyboardType = KeyboardType.Text,
-                                imeAction = ImeAction.Default
-                            ),
-                            cursorBrush = SolidColor(primaryColor),
-                            visualTransformation = remember(editorValue.selection, isDarkBg, primaryColor, textColor) {
-                                VisualTransformation { text ->
-                                    val styled = try {
-                                        val result = ObsidianMarkdownEngine.buildLivePreviewAnnotatedString(
-                                            text = text.text,
-                                            selection = editorValue.selection,
-                                            primaryColor = primaryColor,
-                                            textColor = textColor,
-                                            isDarkBg = isDarkBg
-                                        )
-                                        if (result.length == text.text.length) result else text
-                                    } catch (_: Throwable) {
-                                        text
-                                    }
-                                    TransformedText(styled, OffsetMapping.Identity)
-                                }
-                            },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 450.dp)
-                                .focusRequester(bodyFocusRequester)
-                                .testTag("obsidian_live_preview_editor"),
-                            decorationBox = { innerTextField ->
-                                if (editorValue.text.isEmpty()) {
-                                    Text(
-                                        "Escreva sua nota livremente em Markdown contínuo...\n" +
-                                        "# Título grande\n" +
-                                        "- [ ] Checklist diário\n" +
-                                        "**Negrito**, *itálico*, ==destaque== e links.",
-                                        style = MaterialTheme.typography.bodyLarge.copy(
-                                            color = textColor.copy(alpha = 0.35f),
+                                            editorValue = newVal
+                                        },
+                                        textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                            color = textColor,
+                                            fontSize = 16.sp,
                                             lineHeight = 26.sp
-                                        )
+                                        ),
+                                        keyboardOptions = KeyboardOptions(
+                                            capitalization = KeyboardCapitalization.Sentences,
+                                            keyboardType = KeyboardType.Text,
+                                            imeAction = ImeAction.Default
+                                        ),
+                                        cursorBrush = SolidColor(primaryColor),
+                                        visualTransformation = remember(vtSel, isDarkBg, primaryColor, textColor) {
+                                            VisualTransformation { text ->
+                                                val styled = try {
+                                                    val result = ObsidianMarkdownEngine.buildLivePreviewAnnotatedString(
+                                                        text = text.text,
+                                                        selection = vtSel,
+                                                        primaryColor = primaryColor,
+                                                        textColor = textColor,
+                                                        isDarkBg = isDarkBg
+                                                    )
+                                                    if (result.length == text.text.length) result else text
+                                                } catch (_: Throwable) {
+                                                    text
+                                                }
+                                                TransformedText(styled, OffsetMapping.Identity)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (segIdx == editorSegments.lastIndex) {
+                                                    Modifier
+                                                        .defaultMinSize(minHeight = if (sortedMediaTokens.isEmpty()) 450.dp else 180.dp)
+                                                        .focusRequester(bodyFocusRequester)
+                                                        .testTag("obsidian_live_preview_editor")
+                                                } else {
+                                                    Modifier
+                                                }
+                                            ),
+                                        decorationBox = { innerTextField ->
+                                            if (segIdx == 0 && editorValue.text.isEmpty()) {
+                                                Text(
+                                                    "Escreva sua nota livremente em Markdown contínuo...\n" +
+                                                    "# Título grande\n" +
+                                                    "- [ ] Checklist diário\n" +
+                                                    "**Negrito**, *itálico*, ==destaque== e links.",
+                                                    style = MaterialTheme.typography.bodyLarge.copy(
+                                                        color = textColor.copy(alpha = 0.35f),
+                                                        lineHeight = 26.sp
+                                                    )
+                                                )
+                                            }
+                                            innerTextField()
+                                        }
                                     )
                                 }
-                                innerTextField()
+
+                                if (segIdx < sortedMediaTokens.size) {
+                                    val token = sortedMediaTokens[segIdx]
+                                    if (token.isAudio) {
+                                        ObsidianWhatsAppAudioPlayer(
+                                            token = token,
+                                            onUpdateTitle = { newTitle ->
+                                                pushHistory()
+                                                val newToken = ObsidianMarkdownEngine.buildUpdatedAudioToken(token, newTitle = newTitle)
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, newToken)
+                                                editorValue = editorValue.copy(text = newText)
+                                            },
+                                            onReplace = {
+                                                tokenToReplaceForAudio = token
+                                                replaceAudioPickerLauncher.launch("audio/*")
+                                            },
+                                            onDelete = {
+                                                pushHistory()
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, "")
+                                                    .replace("\n\n\n", "\n\n")
+                                                editorValue = editorValue.copy(text = newText)
+                                            }
+                                        )
+                                    } else {
+                                        ObsidianSideBySideImageWidget(
+                                            token = token,
+                                            isDarkBg = isDarkBg,
+                                            onClickFullscreen = { fullscreenImageUrl = token.url },
+                                            onUpdateAlt = { newAlt ->
+                                                pushHistory()
+                                                val newToken = ObsidianMarkdownEngine.buildUpdatedImageToken(token, newAlt = newAlt)
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, newToken)
+                                                editorValue = editorValue.copy(text = newText)
+                                            },
+                                            onReplace = {
+                                                tokenToReplaceForImage = token
+                                                replaceImagePickerLauncher.launch("image/*")
+                                            },
+                                            onChangeWidth = { newWidth ->
+                                                pushHistory()
+                                                val newToken = ObsidianMarkdownEngine.buildUpdatedImageToken(token, newWidth = newWidth)
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, newToken)
+                                                editorValue = editorValue.copy(text = newText)
+                                            },
+                                            onChangeAlign = { newAlign ->
+                                                pushHistory()
+                                                val newToken = ObsidianMarkdownEngine.buildUpdatedImageToken(token, newAlign = newAlign)
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, newToken)
+                                                editorValue = editorValue.copy(text = newText)
+                                            },
+                                            onChangeSideText = { newSideText ->
+                                                pushHistory()
+                                                val newToken = ObsidianMarkdownEngine.buildUpdatedImageToken(token, newSideText = newSideText)
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, newToken)
+                                                editorValue = editorValue.copy(text = newText)
+                                            },
+                                            onDelete = {
+                                                pushHistory()
+                                                val newText = ObsidianMarkdownEngine.replaceMediaTokenAt(editorValue.text, token, "")
+                                                    .replace("\n\n\n", "\n\n")
+                                                editorValue = editorValue.copy(text = newText)
+                                            }
+                                        )
+                                    }
+                                }
                             }
-                        )
+                        }
                     }
 
                     NoteEditorMode.READING -> {
-                        // MODO LEITURA LIMPO
-                        // Permite edição/interação exclusivamente para 3 elementos:
-                        // 1. Imagem: texto ao lado da imagem, controles de largura/alinhamento e tela cheia
-                        // 2. Áudio: player estilo WhatsApp com controle de volume interativo
-                        // 3. Bloco de código e matemática: edição e diálogo de tela cheia (com desfazer, refazer, copiar, colar)
                         fun updateBlocksAndMarkdown(newBlocks: List<VisualBlock>) {
                             pushHistory()
                             val md = SmoothMarkdownConverter.blocksToMarkdown(newBlocks)
                             editorValue = editorValue.copy(text = md)
                         }
 
-                        fun centerBlockOnScreen(blockIndex: Int) {
-                            if (readingBlocks.isNotEmpty() && noteScrollState.maxValue > 0) {
-                                val ratio = blockIndex.toFloat() / readingBlocks.size.toFloat()
-                                val target = ((ratio * noteScrollState.maxValue) - (noteScrollState.viewportSize / 3)).toInt()
-                                    .coerceIn(0, noteScrollState.maxValue)
-                                coroutineScope.launch {
-                                    noteScrollState.animateScrollTo(target)
+                        @Composable
+                        fun RenderReadingBlock(
+                            block: VisualBlock,
+                            rootIndex: Int,
+                            depth: Int,
+                            onUpdateCurrentBlock: (VisualBlock) -> Unit,
+                            onDeleteCurrentBlock: () -> Unit,
+                            onRequestCustomReplace: (((String) -> Unit)) -> Unit
+                        ) {
+                            when (block) {
+                                is HeadingBlock -> {
+                                    val (fontSize, fontWeight) = when (block.level) {
+                                        1 -> 24.sp to FontWeight.Bold
+                                        2 -> 20.sp to FontWeight.Bold
+                                        3 -> 17.sp to FontWeight.SemiBold
+                                        4 -> 15.sp to FontWeight.SemiBold
+                                        else -> 14.sp to FontWeight.SemiBold
+                                    }
+                                    val headingColor = if (block.level <= 2) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else if (isDarkBg) {
+                                        Color.White
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                    val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                        InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                    }
+                                    Text(
+                                        text = annotated,
+                                        fontSize = fontSize,
+                                        fontWeight = fontWeight,
+                                        color = headingColor,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                    )
+                                }
+
+                                is TextBlock -> {
+                                    if (block.text.isEmpty()) {
+                                        Spacer(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(18.dp)
+                                        )
+                                    } else {
+                                        var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
+                                        val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                            InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                        }
+                                        val hasLinks = remember(annotated) {
+                                            annotated.getStringAnnotations("LINK", 0, annotated.length).isNotEmpty()
+                                        }
+                                        Text(
+                                            text = annotated,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface,
+                                                lineHeight = 22.sp
+                                            ),
+                                            onTextLayout = { layoutResult = it },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 2.dp)
+                                                .then(
+                                                    if (hasLinks) {
+                                                        Modifier.pointerInput(block.text) {
+                                                            detectTapGestures(
+                                                                onTap = { pos ->
+                                                                    val offset = layoutResult?.getOffsetForPosition(pos) ?: -1
+                                                                    val links = if (offset != -1) annotated.getStringAnnotations("LINK", offset, offset) else emptyList()
+                                                                    if (links.isNotEmpty()) {
+                                                                        handleLinkClick(links.first().item)
+                                                                    }
+                                                                }
+                                                            )
+                                                        }
+                                                    } else Modifier
+                                                )
+                                        )
+                                    }
+                                }
+
+                                is ChecklistBlock -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = block.isChecked,
+                                            onCheckedChange = { checked ->
+                                                onUpdateCurrentBlock(block.copy(isChecked = checked))
+                                                onToggleChecklistTaskSync?.invoke(block.text, checked)
+                                            },
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                            InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                        }
+                                        Text(
+                                            text = annotated,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                textDecoration = if (block.isChecked) TextDecoration.LineThrough else null,
+                                                color = if (block.isChecked) Color.Gray else (if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface)
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                is BulletBlock -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = "•",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(end = 8.dp, start = 4.dp)
+                                        )
+                                        val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                            InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                        }
+                                        Text(
+                                            text = annotated,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                is NumberedBlock -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.Top
+                                    ) {
+                                        Text(
+                                            text = block.marker,
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(end = 8.dp, start = 4.dp)
+                                        )
+                                        val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                            InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                        }
+                                        Text(
+                                            text = annotated,
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+
+                                is QuoteBlock -> {
+                                    Surface(
+                                        shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp),
+                                        color = if (isDarkBg) Color.White.copy(alpha = 0.06f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .width(4.dp)
+                                                    .height(32.dp)
+                                                    .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                            }
+                                            Text(
+                                                text = annotated,
+                                                style = MaterialTheme.typography.bodyMedium.copy(
+                                                    fontStyle = FontStyle.Italic,
+                                                    color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            )
+                                        }
+                                    }
+                                }
+
+                                is TableBlock -> {
+                                    ExcelTableEditor(
+                                        block = block,
+                                        isDarkBg = isDarkBg,
+                                        onUpdate = onUpdateCurrentBlock,
+                                        onDelete = onDeleteCurrentBlock
+                                    )
+                                }
+
+                                is CalloutBlock -> {
+                                    val (bgColor, borderColor, icon, titleText) = when (block.type) {
+                                        "tip" -> listOf(Color(0xFFECFDF5), Color(0xFF10B981), Icons.Default.Lightbulb, "DICA")
+                                        "warning" -> listOf(Color(0xFFFFFBEB), Color(0xFFF59E0B), Icons.Default.Warning, "AVISO")
+                                        "important" -> listOf(Color(0xFFFEF2F2), Color(0xFFEF4444), Icons.Default.Error, "IMPORTANTE")
+                                        else -> listOf(Color(0xFFEFF6FF), Color(0xFF3B82F6), Icons.Default.Info, "INFO")
+                                    }
+                                    val bg = bgColor as Color
+                                    val border = borderColor as Color
+                                    val ic = icon as androidx.compose.ui.graphics.vector.ImageVector
+                                    val label = titleText as String
+
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isDarkBg) bg.copy(alpha = 0.15f) else bg,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .border(1.5.dp, border.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
+                                    ) {
+                                        Column(modifier = Modifier.padding(10.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Icon(ic, contentDescription = null, tint = border, modifier = Modifier.size(18.dp))
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(label, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = border)
+                                            }
+                                            if (block.text.isNotBlank()) {
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                val annotated = remember(block.text, isDarkBg, primaryColor) {
+                                                    InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg, linkColor = primaryColor)
+                                                }
+                                                Text(
+                                                    text = annotated,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        color = if (isDarkBg) Color.White else Color(0xFF1E293B)
+                                                    )
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                is ToggleBlock -> {
+                                    var isExpanded by remember(block.id) { mutableStateOf(block.isExpanded) }
+                                    val innerBlocks = remember(block.content) {
+                                        if (depth < 3 && block.content.isNotBlank()) {
+                                            SmoothMarkdownConverter.markdownToBlocks(block.content)
+                                        } else {
+                                            emptyList()
+                                        }
+                                    }
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = if (isDarkBg) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
+                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                                    ) {
+                                        Column(modifier = Modifier.padding(8.dp)) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { isExpanded = !isExpanded },
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(modifier = Modifier.width(4.dp))
+                                                Text(
+                                                    text = block.title.ifBlank { "Recolhível" },
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp,
+                                                    color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                            AnimatedVisibility(visible = isExpanded) {
+                                                Column(
+                                                    modifier = Modifier.padding(start = 12.dp, top = 6.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                                ) {
+                                                    if (innerBlocks.isNotEmpty() && depth < 3) {
+                                                        innerBlocks.forEachIndexed { innerIdx, innerBlock ->
+                                                            RenderReadingBlock(
+                                                                block = innerBlock,
+                                                                rootIndex = rootIndex,
+                                                                depth = depth + 1,
+                                                                onUpdateCurrentBlock = { updatedInner ->
+                                                                    val updatedList = innerBlocks.toMutableList().apply { set(innerIdx, updatedInner) }
+                                                                    val newContent = SmoothMarkdownConverter.blocksToMarkdown(updatedList)
+                                                                    onUpdateCurrentBlock(block.copy(content = newContent))
+                                                                },
+                                                                onDeleteCurrentBlock = {
+                                                                    val updatedList = innerBlocks.toMutableList().apply { removeAt(innerIdx) }
+                                                                    val newContent = SmoothMarkdownConverter.blocksToMarkdown(updatedList)
+                                                                    onUpdateCurrentBlock(block.copy(content = newContent))
+                                                                },
+                                                                onRequestCustomReplace = { replaceUrlUpdater ->
+                                                                    pendingReadingMediaReplaceCallback = { newUrl ->
+                                                                        val updatedList = innerBlocks.toMutableList().apply {
+                                                                            val cur = get(innerIdx)
+                                                                            set(innerIdx, when (cur) {
+                                                                                is ImageBlock -> cur.copy(url = newUrl)
+                                                                                is AudioBlock -> cur.copy(url = newUrl)
+                                                                                else -> cur
+                                                                            })
+                                                                        }
+                                                                        val newContent = SmoothMarkdownConverter.blocksToMarkdown(updatedList)
+                                                                        onUpdateCurrentBlock(block.copy(content = newContent))
+                                                                    }
+                                                                    replaceUrlUpdater("")
+                                                                }
+                                                            )
+                                                        }
+                                                    } else if (block.content.isNotBlank()) {
+                                                        val annotated = remember(block.content, isDarkBg, primaryColor) {
+                                                            InlineMarkdownHelper.parseInlineFormatting(block.content, isDark = isDarkBg, linkColor = primaryColor)
+                                                        }
+                                                        Text(
+                                                            text = annotated,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                color = if (isDarkBg) Color.LightGray else MaterialTheme.colorScheme.onSurface
+                                                            )
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
+                                is DividerBlock -> {
+                                    HorizontalDivider(
+                                        modifier = Modifier.padding(vertical = 8.dp),
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                                    )
+                                }
+
+                                is PageBreakBlock -> {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                        Text(
+                                            text = "Quebra de Página",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                        )
+                                        HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                                    }
+                                }
+
+                                is ImageBlock, is AudioBlock, is CodeBlock, is MathBlock -> {
+                                    VisualBlockItem(
+                                        block = block,
+                                        isDarkBg = isDarkBg,
+                                        showPlaceholder = false,
+                                        focusRequester = null,
+                                        onFocusGained = {},
+                                        onEnterPressed = {},
+                                        onBackspaceOnEmpty = {},
+                                        onToggleFullscreen = {
+                                            if (depth == 0) {
+                                                fullscreenBlockIndex = rootIndex
+                                            }
+                                        },
+                                        onLinkClick = { handleLinkClick(it) },
+                                        onLongPressChecklist = null,
+                                        onMoveUp = null,
+                                        onMoveDown = null,
+                                        onReplaceMedia = {
+                                            if (depth == 0) {
+                                                pendingReadingMediaReplaceCallback = null
+                                                if (block is ImageBlock) {
+                                                    blockIndexToReplaceForImage = rootIndex
+                                                    replaceImagePickerLauncher.launch("image/*")
+                                                } else if (block is AudioBlock) {
+                                                    blockIndexToReplaceForAudio = rootIndex
+                                                    replaceAudioPickerLauncher.launch("audio/*")
+                                                }
+                                            } else {
+                                                onRequestCustomReplace { _ ->
+                                                    if (block is ImageBlock) {
+                                                        replaceImagePickerLauncher.launch("image/*")
+                                                    } else if (block is AudioBlock) {
+                                                        replaceAudioPickerLauncher.launch("audio/*")
+                                                    }
+                                                }
+                                            }
+                                        },
+                                        onUpdate = onUpdateCurrentBlock,
+                                        onDelete = onDeleteCurrentBlock,
+                                        isReadOnly = true
+                                    )
                                 }
                             }
                         }
@@ -1609,353 +2104,25 @@ fun FullScreenNoteEditor(
                                     .defaultMinSize(minHeight = 400.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                            readingBlocks.forEachIndexed { idx, block ->
-                                when (block) {
-                                    is HeadingBlock -> {
-                                        val (fontSize, fontWeight) = when (block.level) {
-                                            1 -> 24.sp to FontWeight.Bold
-                                            2 -> 20.sp to FontWeight.Bold
-                                            3 -> 17.sp to FontWeight.SemiBold
-                                            4 -> 15.sp to FontWeight.SemiBold
-                                            else -> 14.sp to FontWeight.SemiBold
-                                        }
-                                        val headingColor = if (block.level <= 2) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else if (isDarkBg) {
-                                            Color.White
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurface
-                                        }
-                                        Text(
-                                            text = InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg),
-                                            fontSize = fontSize,
-                                            fontWeight = fontWeight,
-                                            color = headingColor,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 4.dp)
-                                        )
-                                    }
-
-                                    is TextBlock -> {
-                                        if (block.text.isEmpty()) {
-                                            Spacer(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(18.dp)
-                                            )
-                                        } else {
-                                            var layoutResult by remember { mutableStateOf<TextLayoutResult?>(null) }
-                                            val annotated = remember(block.text, isDarkBg) {
-                                                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
-                                            }
-                                            val hasLinks = remember(annotated) {
-                                                annotated.getStringAnnotations("LINK", 0, annotated.length).isNotEmpty()
-                                            }
-                                            Text(
-                                                text = annotated,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface,
-                                                    lineHeight = 22.sp
-                                                ),
-                                                onTextLayout = { layoutResult = it },
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(vertical = 2.dp)
-                                                    .then(
-                                                        if (hasLinks) {
-                                                            Modifier.pointerInput(block.text) {
-                                                                detectTapGestures(
-                                                                    onTap = { pos ->
-                                                                        val offset = layoutResult?.getOffsetForPosition(pos) ?: -1
-                                                                        val links = if (offset != -1) annotated.getStringAnnotations("LINK", offset, offset) else emptyList()
-                                                                        if (links.isNotEmpty()) {
-                                                                            handleLinkClick(links.first().item)
-                                                                        }
-                                                                    }
-                                                                )
-                                                            }
-                                                        } else Modifier
-                                                    )
-                                            )
-                                        }
-                                    }
-
-                                    is ChecklistBlock -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Checkbox(
-                                                checked = block.isChecked,
-                                                onCheckedChange = { checked ->
-                                                    val updated = block.copy(isChecked = checked)
-                                                    val list = readingBlocks.toMutableList().apply { set(idx, updated) }
-                                                    updateBlocksAndMarkdown(list)
-                                                    onToggleChecklistTaskSync?.invoke(block.text, checked)
-                                                },
-                                                modifier = Modifier.size(24.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            val annotated = remember(block.text, isDarkBg) {
-                                                InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg)
-                                            }
-                                            Text(
-                                                text = annotated,
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    textDecoration = if (block.isChecked) TextDecoration.LineThrough else null,
-                                                    color = if (block.isChecked) Color.Gray else (if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface)
-                                                ),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-
-                                    is BulletBlock -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Text(
-                                                text = "•",
-                                                fontSize = 16.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(end = 8.dp, start = 4.dp)
-                                            )
-                                            Text(
-                                                text = InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg),
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
-                                                ),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-
-                                    is NumberedBlock -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 16.dp, top = 2.dp, bottom = 2.dp),
-                                            verticalAlignment = Alignment.Top
-                                        ) {
-                                            Text(
-                                                text = block.marker,
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.padding(end = 8.dp, start = 4.dp)
-                                            )
-                                            Text(
-                                                text = InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg),
-                                                style = MaterialTheme.typography.bodyMedium.copy(
-                                                    color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
-                                                ),
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-
-                                    is QuoteBlock -> {
-                                        Surface(
-                                            shape = RoundedCornerShape(topEnd = 8.dp, bottomEnd = 8.dp),
-                                            color = if (isDarkBg) Color.White.copy(alpha = 0.06f) else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.25f),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 4.dp)
-                                        ) {
-                                            Row(
-                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .width(4.dp)
-                                                        .height(32.dp)
-                                                        .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(2.dp))
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg),
-                                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                                        fontStyle = FontStyle.Italic,
-                                                        color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    is TableBlock -> {
-                                        ExcelTableEditor(
-                                            block = block,
-                                            isDarkBg = isDarkBg,
-                                            onUpdate = { updated ->
-                                                val list = readingBlocks.toMutableList().apply { set(idx, updated) }
-                                                updateBlocksAndMarkdown(list)
-                                            },
-                                            onDelete = {
-                                                val list = readingBlocks.toMutableList().apply { removeAt(idx) }
-                                                updateBlocksAndMarkdown(list)
-                                            }
-                                        )
-                                    }
-
-                                    is CalloutBlock -> {
-                                        val (bgColor, borderColor, icon, titleText) = when (block.type) {
-                                            "tip" -> listOf(Color(0xFFECFDF5), Color(0xFF10B981), Icons.Default.Lightbulb, "DICA")
-                                            "warning" -> listOf(Color(0xFFFFFBEB), Color(0xFFF59E0B), Icons.Default.Warning, "AVISO")
-                                            "important" -> listOf(Color(0xFFFEF2F2), Color(0xFFEF4444), Icons.Default.Error, "IMPORTANTE")
-                                            else -> listOf(Color(0xFFEFF6FF), Color(0xFF3B82F6), Icons.Default.Info, "INFO")
-                                        }
-                                        val bg = bgColor as Color
-                                        val border = borderColor as Color
-                                        val ic = icon as androidx.compose.ui.graphics.vector.ImageVector
-                                        val label = titleText as String
-
-                                        Surface(
-                                            shape = RoundedCornerShape(10.dp),
-                                            color = if (isDarkBg) bg.copy(alpha = 0.15f) else bg,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .border(1.5.dp, border.copy(alpha = 0.6f), RoundedCornerShape(10.dp))
-                                        ) {
-                                            Column(modifier = Modifier.padding(10.dp)) {
-                                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                                    Icon(ic, contentDescription = null, tint = border, modifier = Modifier.size(18.dp))
-                                                    Spacer(modifier = Modifier.width(6.dp))
-                                                    Text(label, fontWeight = FontWeight.Bold, fontSize = 11.sp, color = border)
-                                                }
-                                                if (block.text.isNotBlank()) {
-                                                    Spacer(modifier = Modifier.height(4.dp))
-                                                    Text(
-                                                        text = InlineMarkdownHelper.parseInlineFormatting(block.text, isDark = isDarkBg),
-                                                        style = MaterialTheme.typography.bodySmall.copy(
-                                                            color = if (isDarkBg) Color.White else Color(0xFF1E293B)
-                                                        )
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    is ToggleBlock -> {
-                                        var isExpanded by remember { mutableStateOf(block.isExpanded) }
-                                        Surface(
-                                            shape = RoundedCornerShape(8.dp),
-                                            color = if (isDarkBg) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
-                                        ) {
-                                            Column(modifier = Modifier.padding(8.dp)) {
-                                                Row(
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .clickable { isExpanded = !isExpanded },
-                                                    verticalAlignment = Alignment.CenterVertically
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
-                                                        contentDescription = null,
-                                                        tint = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier.size(20.dp)
-                                                    )
-                                                    Spacer(modifier = Modifier.width(4.dp))
-                                                    Text(
-                                                        text = block.title.ifBlank { "Recolhível" },
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 13.sp,
-                                                        color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                                AnimatedVisibility(visible = isExpanded) {
-                                                    Column(modifier = Modifier.padding(start = 24.dp, top = 4.dp)) {
-                                                        Text(
-                                                            text = InlineMarkdownHelper.parseInlineFormatting(block.content, isDark = isDarkBg),
-                                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                                color = if (isDarkBg) Color.LightGray else MaterialTheme.colorScheme.onSurface
-                                                            )
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-
-                                    is DividerBlock -> {
-                                        HorizontalDivider(
-                                            modifier = Modifier.padding(vertical = 8.dp),
-                                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                        )
-                                    }
-
-                                    is PageBreakBlock -> {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                        ) {
-                                            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                            Text(
-                                                text = "Quebra de Página",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
-                                            )
-                                            HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-                                        }
-                                    }
-
-                                    // OS 3 ELEMENTOS EDITÁVEIS/INTERATIVOS NO MODO LEITURA:
-                                    // 1. Imagem: texto ao lado da imagem e controles de alinhamento/tamanho
-                                    // 2. Áudio: player estilo WhatsApp com slider de volume e reprodução
-                                    // 3. Código e Matemática: edição e botão de tela cheia com desfazer/refazer/copiar
-                                    is ImageBlock, is AudioBlock, is CodeBlock, is MathBlock -> {
-                                        VisualBlockItem(
-                                            block = block,
-                                            isDarkBg = isDarkBg,
-                                            showPlaceholder = false,
-                                            focusRequester = null,
-                                            onFocusGained = {},
-                                            onEnterPressed = {},
-                                            onBackspaceOnEmpty = {},
-                                            onToggleFullscreen = {
-                                                fullscreenBlockIndex = idx
-                                            },
-                                            onLinkClick = { handleLinkClick(it) },
-                                            onLongPressChecklist = null,
-                                            onMoveUp = null,
-                                            onMoveDown = null,
-                                            onReplaceMedia = {
-                                                if (block is ImageBlock) {
-                                                    blockIndexToReplaceForImage = idx
-                                                    replaceImagePickerLauncher.launch("image/*")
-                                                } else if (block is AudioBlock) {
-                                                    blockIndexToReplaceForAudio = idx
-                                                    replaceAudioPickerLauncher.launch("audio/*")
-                                                }
-                                            },
-                                            onUpdate = { updated ->
-                                                val list = readingBlocks.toMutableList().apply { set(idx, updated) }
-                                                updateBlocksAndMarkdown(list)
-                                            },
-                                            onDelete = {
-                                                val list = readingBlocks.toMutableList().apply { removeAt(idx) }
-                                                updateBlocksAndMarkdown(list)
-                                            },
-                                            isReadOnly = true
-                                        )
-                                    }
+                                readingBlocks.forEachIndexed { idx, block ->
+                                    RenderReadingBlock(
+                                        block = block,
+                                        rootIndex = idx,
+                                        depth = 0,
+                                        onUpdateCurrentBlock = { updated ->
+                                            val list = readingBlocks.toMutableList().apply { set(idx, updated) }
+                                            updateBlocksAndMarkdown(list)
+                                        },
+                                        onDeleteCurrentBlock = {
+                                            val list = readingBlocks.toMutableList().apply { removeAt(idx) }
+                                            updateBlocksAndMarkdown(list)
+                                        },
+                                        onRequestCustomReplace = {}
+                                    )
                                 }
                             }
                         }
                     }
-                }
                 }
 
                 // Pequena margem final para rolagem confortável sem espaço excessivo
@@ -2298,7 +2465,7 @@ fun FullScreenNoteEditor(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Text(
-                                text = "Formatação Markdown",
+                                text = "Barra de ferramentas",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.primary,
@@ -2642,11 +2809,41 @@ fun FullScreenNoteEditor(
     // Find and Replace modal
     if (showFindReplaceDialog) {
         FindReplaceDialog(
+            documentText = editorValue.text,
             onDismiss = { showFindReplaceDialog = false },
-            onReplace = { find, replaceWith ->
-                pushHistory()
-                val updated = editorValue.text.replace(find, replaceWith)
-                editorValue = editorValue.copy(text = updated)
+            onNavigateToMatch = { start, end ->
+                if (editorMode == NoteEditorMode.READING) {
+                    switchEditorMode(NoteEditorMode.LIVE_PREVIEW)
+                }
+                val safeStart = start.coerceIn(0, editorValue.text.length)
+                val safeEnd = end.coerceIn(safeStart, editorValue.text.length)
+                editorValue = editorValue.copy(selection = TextRange(safeStart, safeEnd))
+                val totalLen = editorValue.text.length.coerceAtLeast(1)
+                val ratio = safeStart.toFloat() / totalLen.toFloat()
+                if (noteScrollState.maxValue > 0) {
+                    coroutineScope.launch {
+                        noteScrollState.animateScrollTo(
+                            ((ratio * noteScrollState.maxValue) - (noteScrollState.viewportSize / 3))
+                                .toInt()
+                                .coerceIn(0, noteScrollState.maxValue)
+                        )
+                    }
+                }
+            },
+            onReplaceSingle = { start, end, replaceWith ->
+                if (start in 0..editorValue.text.length && end in start..editorValue.text.length) {
+                    pushHistory()
+                    val updated = editorValue.text.substring(0, start) + replaceWith + editorValue.text.substring(end)
+                    val newCursor = (start + replaceWith.length).coerceIn(0, updated.length)
+                    editorValue = editorValue.copy(text = updated, selection = TextRange(newCursor, newCursor))
+                }
+            },
+            onReplaceAll = { find, replaceWith, matchCase ->
+                if (find.isNotEmpty()) {
+                    pushHistory()
+                    val updated = editorValue.text.replace(find, replaceWith, ignoreCase = !matchCase)
+                    editorValue = editorValue.copy(text = updated)
+                }
             }
         )
     }
@@ -2664,7 +2861,6 @@ fun FullScreenNoteEditor(
                 } else {
                     onConvertChecklistToTask?.invoke(taskTitle, dueDateText)
                 }
-                Toast.makeText(context, "Tarefa criada a partir do checklist: $taskTitle ($dueDateText) ⚡", Toast.LENGTH_SHORT).show()
                 coroutineScope.launch {
                     snackbarHostState.showSnackbar("Tarefa criada com sucesso: $taskTitle ($dueDateText)")
                 }
@@ -2683,17 +2879,6 @@ fun FullScreenNoteEditor(
                 pushHistory()
                 val calloutToken = "> [!INFO] Vinculado a: $description"
                 editorValue = ObsidianMarkdownEngine.insertMediaToken(editorValue, calloutToken)
-            }
-        )
-    }
-
-    // Note Color Picker Dialog
-    if (showColorPickerDialog) {
-        NoteColorPickerDialog(
-            currentColorKey = noteColor,
-            onDismiss = { showColorPickerDialog = false },
-            onSelectColor = { selected ->
-                noteColor = selected
             }
         )
     }
@@ -2793,6 +2978,18 @@ fun FullScreenNoteEditor(
             onCreateLocalCopy = { version ->
                 showVersionHistoryDialog = false
                 onCreateLocalCopy?.invoke(version)
+            }
+        )
+    }
+    } // end MaterialTheme(noteColorScheme)
+
+    // Note Color Picker Dialog rendered outside noteColorScheme so DEFAULT swatch retains true appThemePrimary
+    if (showColorPickerDialog) {
+        NoteColorPickerDialog(
+            currentColorKey = noteColor,
+            onDismiss = { showColorPickerDialog = false },
+            onSelectColor = { selected ->
+                noteColor = selected
             }
         )
     }
@@ -2913,9 +3110,11 @@ private fun VersionHistoryDialog(
     )
 }
 
+private data class EditorTextSegment(val start: Int, val end: Int)
+
 /**
- * WhatsApp-style Audio Player Widget for embedded [audio:Title](url) tokens
- * with interactive volume adjustment slider.
+ * Modern Media Player Widget for embedded [audio:Title](url) tokens
+ * with animated equalizer bars, 26-bar clickable waveform, loop toggle, volume pill, and space-preserving title edit.
  */
 @Composable
 private fun ObsidianWhatsAppAudioPlayer(
@@ -2933,7 +3132,9 @@ private fun ObsidianWhatsAppAudioPlayer(
 
     var isEditingTitle by remember { mutableStateOf(false) }
     var editedTitle by remember(token.titleOrAlt) { mutableStateOf(token.titleOrAlt) }
+    var titleHadFocus by remember { mutableStateOf(false) }
     var volume by remember { mutableFloatStateOf(1.0f) }
+    var isLoop by remember { mutableStateOf(false) }
     var showVolumeControl by remember { mutableStateOf(false) }
 
     LaunchedEffect(playbackState.volume, isCurrentAudio) {
@@ -2948,7 +3149,7 @@ private fun ObsidianWhatsAppAudioPlayer(
 
     if (!isMediaValid && token.url.isNotBlank()) {
         Surface(
-            shape = RoundedCornerShape(12.dp),
+            shape = RoundedCornerShape(14.dp),
             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.85f),
             modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)
         ) {
@@ -2975,20 +3176,20 @@ private fun ObsidianWhatsAppAudioPlayer(
                         color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
                     )
                 }
-                IconButton(onClick = onReplace, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = onReplace, modifier = Modifier.size(28.dp)) {
                     Icon(
-                        imageVector = Icons.Default.ArrowDownward,
+                        imageVector = Icons.Default.SwapHoriz,
                         contentDescription = "Substituir áudio ausente",
                         tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
-                IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
+                IconButton(onClick = onDelete, modifier = Modifier.size(28.dp)) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Remover áudio ausente",
                         tint = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.size(16.dp)
+                        modifier = Modifier.size(18.dp)
                     )
                 }
             }
@@ -2996,128 +3197,176 @@ private fun ObsidianWhatsAppAudioPlayer(
         return
     }
 
+    val accent = MaterialTheme.colorScheme.primary
+    val eqTransition = rememberInfiniteTransition(label = "obsidian_audio_eq")
+    val eqPulse by eqTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(550),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "eqPulse"
+    )
+    val waveformHeights = remember(token.url) {
+        val seed = (token.url.hashCode().takeIf { it != 0 } ?: 1337)
+        List(26) { idx ->
+            val v = kotlin.math.abs((seed * (idx + 7) * 31) % 100)
+            0.28f + (v / 100f) * 0.72f
+        }
+    }
+    val progress = if (totalDurationMs > 0) (currentPositionMs.toFloat() / totalDurationMs).coerceIn(0f, 1f) else 0f
+
     Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.28f)),
+        tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(modifier = Modifier.padding(12.dp)) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            // Top header: music pill + editable title + action icons
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Play / Pause WhatsApp button
-                IconButton(
-                    onClick = {
-                        NoteAudioPlaybackManager.playOrPause(
-                            context = context,
-                            blockId = token.url,
-                            url = token.url,
-                            volume = volume,
-                            isLoop = false
-                        )
-                    },
-                    modifier = Modifier
-                        .size(40.dp)
-                        .background(Color(0xFF10B981), CircleShape)
+                Surface(
+                    shape = CircleShape,
+                    color = accent.copy(alpha = 0.14f),
+                    modifier = Modifier.size(34.dp)
                 ) {
-                    Icon(
-                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Reproduzir Áudio",
-                        tint = Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        if (isPlaying) {
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                verticalAlignment = Alignment.Bottom,
+                                modifier = Modifier.height(14.dp)
+                            ) {
+                                listOf(0.55f, 1.0f, 0.7f).forEachIndexed { bIdx, base ->
+                                    val h = if (bIdx % 2 == 0) base * eqPulse else base * (1.25f - eqPulse * 0.4f)
+                                    Box(
+                                        modifier = Modifier
+                                            .width(3.dp)
+                                            .height((14f * h.coerceIn(0.25f, 1f)).dp)
+                                            .background(accent, RoundedCornerShape(2.dp))
+                                    )
+                                }
+                            }
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.MusicNote,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
                 }
 
-                // Audio Title and Scrubbing
                 Column(modifier = Modifier.weight(1f)) {
                     if (isEditingTitle) {
-                        BasicTextField(
-                            value = editedTitle,
-                            onValueChange = { editedTitle = it },
-                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            ),
-                            singleLine = true,
-                            keyboardActions = KeyboardActions(onDone = {
-                                isEditingTitle = false
-                                onUpdateTitle(editedTitle)
-                            }),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    } else {
-                        Text(
-                            text = token.titleOrAlt.ifBlank { "Áudio Gravado" },
-                            style = MaterialTheme.typography.bodyMedium,
-                            fontWeight = FontWeight.Bold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.clickable { isEditingTitle = true }
-                        )
-                    }
-
-                    // Waveform Scrubbing Slider
-                    val progress = if (totalDurationMs > 0) (currentPositionMs.toFloat() / totalDurationMs).coerceIn(0f, 1f) else 0f
-                    Slider(
-                        value = progress,
-                        onValueChange = { fraction ->
-                            if (totalDurationMs > 0) {
-                                val targetMs = (fraction * totalDurationMs).toInt()
-                                NoteAudioPlaybackManager.seekTo(targetMs)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            BasicTextField(
+                                value = editedTitle,
+                                onValueChange = { editedTitle = it },
+                                textStyle = MaterialTheme.typography.titleSmall.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(
+                                    capitalization = KeyboardCapitalization.Sentences,
+                                    imeAction = ImeAction.Done
+                                ),
+                                keyboardActions = KeyboardActions(onDone = {
+                                    isEditingTitle = false
+                                    onUpdateTitle(editedTitle.trim())
+                                }),
+                                cursorBrush = SolidColor(accent),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
+                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    .onFocusChanged { state ->
+                                        if (state.isFocused) {
+                                            titleHadFocus = true
+                                        } else if (titleHadFocus && isEditingTitle) {
+                                            titleHadFocus = false
+                                            isEditingTitle = false
+                                            if (editedTitle.trim() != token.titleOrAlt) {
+                                                onUpdateTitle(editedTitle.trim())
+                                            }
+                                        }
+                                    }
+                                    .testTag("obsidian_audio_title_input")
+                            )
+                            IconButton(
+                                onClick = {
+                                    isEditingTitle = false
+                                    titleHadFocus = false
+                                    onUpdateTitle(editedTitle.trim())
+                                },
+                                modifier = Modifier.size(30.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Confirmar nome do áudio",
+                                    tint = accent,
+                                    modifier = Modifier.size(18.dp)
+                                )
                             }
-                        },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(20.dp)
-                    )
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        val curSec = currentPositionMs / 1000
-                        val totSec = totalDurationMs / 1000
-                        Text(
-                            text = String.format("%02d:%02d", curSec / 60, curSec % 60),
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = String.format("%02d:%02d", totSec / 60, totSec % 60),
-                            fontSize = 10.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        }
+                    } else {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable {
+                                    editedTitle = token.titleOrAlt
+                                    isEditingTitle = true
+                                }
+                                .padding(vertical = 2.dp, horizontal = 2.dp)
+                        ) {
+                            Text(
+                                text = token.titleOrAlt.ifBlank { "Áudio Gravado" },
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f, fill = false)
+                            )
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Renomear áudio",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
                     }
-                }
-
-                // Volume button
-                IconButton(
-                    onClick = { showVolumeControl = !showVolumeControl },
-                    modifier = Modifier
-                        .size(32.dp)
-                        .background(if (showVolumeControl) MaterialTheme.colorScheme.primaryContainer else Color.Transparent, CircleShape)
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.VolumeUp,
-                        contentDescription = "Ajustar volume",
-                        tint = if (showVolumeControl) MaterialTheme.colorScheme.primary else Color.Gray,
-                        modifier = Modifier.size(16.dp)
+                    Text(
+                        text = if (isPlaying) "Reproduzindo agora" else "Áudio incorporado",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
 
-                // Replace audio file button
                 IconButton(
                     onClick = onReplace,
                     modifier = Modifier.size(32.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Default.ArrowDownward,
+                        imageVector = Icons.Default.SwapHoriz,
                         contentDescription = "Substituir áudio",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
+                        tint = accent,
+                        modifier = Modifier.size(18.dp)
                     )
                 }
 
@@ -3128,26 +3377,186 @@ private fun ObsidianWhatsAppAudioPlayer(
                         }
                         onDelete()
                     },
-                    modifier = Modifier.size(30.dp)
+                    modifier = Modifier.size(32.dp)
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover Áudio", tint = RedAction, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Remover Áudio", tint = RedAction, modifier = Modifier.size(18.dp))
                 }
             }
 
-            // Expandable volume slider
+            // Middle row: 48dp Play/Pause button + 26-bar clickable waveform + tabular timers
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = accent,
+                    shadowElevation = 3.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable {
+                            NoteAudioPlaybackManager.playOrPause(
+                                context = context,
+                                blockId = token.url,
+                                url = token.url,
+                                volume = volume,
+                                isLoop = isLoop
+                            )
+                        }
+                        .testTag("obsidian_audio_play_pause_btn")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                            contentDescription = if (isPlaying) "Pausar Áudio" else "Reproduzir Áudio",
+                            tint = Color.White,
+                            modifier = Modifier.size(26.dp)
+                        )
+                    }
+                }
+
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(28.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        waveformHeights.forEachIndexed { barIdx, h ->
+                            val barFrac = (barIdx + 1).toFloat() / waveformHeights.size.toFloat()
+                            val filled = barFrac <= progress && progress > 0f
+                            val animScale = if (isPlaying && barIdx == (progress * waveformHeights.size).toInt()) {
+                                0.7f + 0.3f * eqPulse
+                            } else 1f
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxHeight()
+                                    .clickable {
+                                        if (totalDurationMs > 0) {
+                                            NoteAudioPlaybackManager.seekTo((barFrac * totalDurationMs).toInt())
+                                        }
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.72f)
+                                        .height((26f * h * animScale).coerceIn(5f, 26f).dp)
+                                        .background(
+                                            color = if (filled) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                            shape = RoundedCornerShape(3.dp)
+                                        )
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        val curSec = currentPositionMs / 1000
+                        val totSec = totalDurationMs / 1000
+                        Text(
+                            text = String.format("%02d:%02d", curSec / 60, curSec % 60),
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Medium,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = if (isPlaying) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = String.format("%02d:%02d", totSec / 60, totSec % 60),
+                            fontSize = 11.sp,
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // Bottom pills: Volume control & Loop toggle
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = if (showVolumeControl) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable { showVolumeControl = !showVolumeControl }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (volume <= 0.01f) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = "Ajustar volume",
+                            tint = if (showVolumeControl) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = "${(volume * 100).toInt()}%",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (showVolumeControl) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Surface(
+                    shape = CircleShape,
+                    color = if (isLoop) accent.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable {
+                            isLoop = !isLoop
+                            if (isCurrentAudio) {
+                                NoteAudioPlaybackManager.setLoop(isLoop)
+                            }
+                        }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Repeat,
+                            contentDescription = "Alternar repetição",
+                            tint = if (isLoop) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(15.dp)
+                        )
+                        Text(
+                            text = if (isLoop) "Repetir: ON" else "Repetir",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = if (isLoop) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
             if (showVolumeControl) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(top = 8.dp, start = 8.dp, end = 8.dp),
+                        .padding(horizontal = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(
                         Icons.AutoMirrored.Filled.VolumeUp,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(14.dp)
+                        tint = accent,
+                        modifier = Modifier.size(15.dp)
                     )
                     Slider(
                         value = volume,
@@ -3156,13 +3565,7 @@ private fun ObsidianWhatsAppAudioPlayer(
                             NoteAudioPlaybackManager.setVolume(newV)
                         },
                         valueRange = 0f..1f,
-                        modifier = Modifier.weight(1f).height(18.dp)
-                    )
-                    Text(
-                        text = "${(volume * 100).toInt()}%",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
+                        modifier = Modifier.weight(1f).height(20.dp)
                     )
                 }
             }
@@ -3171,23 +3574,28 @@ private fun ObsidianWhatsAppAudioPlayer(
 }
 
 /**
- * Obsidian Resizable Image Widget with 25%, 50%, 75%, 100% sizing and alignment.
+ * Obsidian Resizable Image Widget with 25%, 50%, 75%, 100% sizing, alignment, and space-preserving alt name editing.
  */
 @Composable
 private fun ObsidianSideBySideImageWidget(
     token: MediaTokenInfo,
     isDarkBg: Boolean,
     onClickFullscreen: () -> Unit,
+    onUpdateAlt: (String) -> Unit,
     onReplace: () -> Unit,
     onChangeWidth: (Int) -> Unit,
     onChangeAlign: (String) -> Unit,
     onChangeSideText: (String) -> Unit,
     onDelete: () -> Unit
 ) {
+    var isEditingAlt by remember { mutableStateOf(false) }
+    var altDraft by remember(token.titleOrAlt) { mutableStateOf(token.titleOrAlt) }
+    var altHadFocus by remember { mutableStateOf(false) }
+
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -3253,7 +3661,7 @@ private fun ObsidianSideBySideImageWidget(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = onReplace, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.ArrowDownward, contentDescription = "Substituir Imagem", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.SwapHoriz, contentDescription = "Substituir Imagem", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
                     }
                     IconButton(onClick = onClickFullscreen, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.Fullscreen, contentDescription = "Tela Cheia", modifier = Modifier.size(16.dp))
@@ -3261,6 +3669,94 @@ private fun ObsidianSideBySideImageWidget(
                     IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = "Remover", tint = RedAction, modifier = Modifier.size(16.dp))
                     }
+                }
+            }
+
+            // Image Name / Caption Bar (supports spaces between words cleanly)
+            if (isEditingAlt) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    BasicTextField(
+                        value = altDraft,
+                        onValueChange = { altDraft = it },
+                        textStyle = MaterialTheme.typography.bodySmall.copy(
+                            color = MaterialTheme.colorScheme.onSurface,
+                            fontWeight = FontWeight.Medium
+                        ),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            capitalization = KeyboardCapitalization.Sentences,
+                            imeAction = ImeAction.Done
+                        ),
+                        keyboardActions = KeyboardActions(onDone = {
+                            isEditingAlt = false
+                            onUpdateAlt(altDraft.trim())
+                        }),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .weight(1f)
+                            .background(MaterialTheme.colorScheme.surfaceContainerLowest, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                            .onFocusChanged { state ->
+                                if (state.isFocused) {
+                                    altHadFocus = true
+                                } else if (altHadFocus && isEditingAlt) {
+                                    altHadFocus = false
+                                    isEditingAlt = false
+                                    if (altDraft.trim() != token.titleOrAlt) {
+                                        onUpdateAlt(altDraft.trim())
+                                    }
+                                }
+                            }
+                            .testTag("obsidian_image_name_input")
+                    )
+                    IconButton(
+                        onClick = {
+                            isEditingAlt = false
+                            altHadFocus = false
+                            onUpdateAlt(altDraft.trim())
+                        },
+                        modifier = Modifier.size(26.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Check,
+                            contentDescription = "Confirmar legenda da imagem",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable {
+                            altDraft = token.titleOrAlt
+                            isEditingAlt = true
+                        }
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .testTag("obsidian_image_name_label"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Editar nome da imagem",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Text(
+                        text = token.titleOrAlt.ifBlank { "Adicionar nome / legenda da imagem..." },
+                        fontSize = 11.sp,
+                        fontWeight = if (token.titleOrAlt.isNotBlank()) FontWeight.Medium else FontWeight.Normal,
+                        color = if (token.titleOrAlt.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
             }
 

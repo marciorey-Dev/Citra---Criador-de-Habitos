@@ -558,9 +558,7 @@ fun ProfileScreen(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
-                                        viewModel.resetAllTutorials()
-                                        viewModel.startTutorial(com.example.ui.tutorial.CitraTutorialArea.STATS)
-                                        Toast.makeText(context, "Tutoriais reativados! Navegue pelas abas para ver cada guia.", Toast.LENGTH_SHORT).show()
+                                        viewModel.reactivateTutorialsFromHome()
                                     }
                             ) {
                                 Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -733,6 +731,7 @@ fun ProfileScreen(
     if (showBackupDialog) {
         BackupDialog(
             onExportBackup = { viewModel.exportBackupJson() },
+            onPrepareBackupFile = { viewModel.prepareReadyBackupFile() },
             onRestoreBackup = { json -> viewModel.restoreBackupJson(json) },
             onDismiss = { showBackupDialog = false }
         )

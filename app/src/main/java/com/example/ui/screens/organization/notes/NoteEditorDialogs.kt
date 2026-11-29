@@ -28,6 +28,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -520,15 +521,48 @@ fun LinkEditorDialog(
 }
 
 /**
- * In-note Find & Replace Dialog
+ * Parallel In-note Find & Replace Dialog:
+ * Supports pure search + navigation ("Anterior"/"Próximo") AND single/batch replacement simultaneously.
  */
 @Composable
 fun FindReplaceDialog(
+    documentText: String,
     onDismiss: () -> Unit,
-    onReplace: (find: String, replaceWith: String) -> Unit
+    onNavigateToMatch: (start: Int, end: Int) -> Unit,
+    onReplaceSingle: (start: Int, end: Int, replaceWith: String) -> Unit,
+    onReplaceAll: (find: String, replaceWith: String, ignoreCase: Boolean) -> Unit
 ) {
     var findText by remember { mutableStateOf("") }
     var replaceText by remember { mutableStateOf("") }
+    var ignoreCase by remember { mutableStateOf(true) }
+    var activeMatchIndex by remember { mutableIntStateOf(0) }
+
+    val matches = remember(documentText, findText, ignoreCase) {
+        if (findText.isEmpty()) {
+            emptyList()
+        } else {
+            val found = mutableListOf<IntRange>()
+            var searchFrom = 0
+            while (searchFrom <= documentText.length - findText.length) {
+                val idx = documentText.indexOf(findText, startIndex = searchFrom, ignoreCase = ignoreCase)
+                if (idx == -1) break
+                found.add(idx until (idx + findText.length))
+                searchFrom = idx + findText.length.coerceAtLeast(1)
+            }
+            found
+        }
+    }
+
+    LaunchedEffect(matches) {
+        if (matches.isEmpty()) {
+            activeMatchIndex = 0
+        } else {
+            val clamped = activeMatchIndex.coerceIn(0, matches.lastIndex)
+            activeMatchIndex = clamped
+            val m = matches[clamped]
+            onNavigateToMatch(m.first, m.last + 1)
+        }
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -536,44 +570,148 @@ fun FindReplaceDialog(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.FindReplace, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                 Spacer(modifier = Modifier.width(8.dp))
-                Text("Localizar e Substituir", fontWeight = FontWeight.Bold)
+                Text("Buscar e Substituir", fontWeight = FontWeight.Bold)
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = findText,
-                    onValueChange = { findText = it },
+                    onValueChange = {
+                        findText = it
+                        activeMatchIndex = 0
+                    },
                     label = { Text("Localizar texto") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    trailingIcon = {
+                        if (findText.isNotEmpty()) {
+                            IconButton(onClick = { findText = "" }) {
+                                Icon(Icons.Default.Clear, contentDescription = "Limpar busca", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("find_replace_query_input")
                 )
+
+                // Match counter & Prev/Next navigation + Case sensitivity toggle
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = when {
+                            findText.isEmpty() -> "Digite para buscar na nota"
+                            matches.isEmpty() -> "0 ocorrências"
+                            else -> "${activeMatchIndex + 1} de ${matches.size}"
+                        },
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (findText.isNotEmpty() && matches.isEmpty()) {
+                            MaterialTheme.colorScheme.error
+                        } else {
+                            MaterialTheme.colorScheme.primary
+                        },
+                        modifier = Modifier.testTag("find_replace_counter")
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        FilterChip(
+                            selected = !ignoreCase,
+                            onClick = { ignoreCase = !ignoreCase },
+                            label = { Text("Aa", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
+                            modifier = Modifier.height(30.dp)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (matches.isNotEmpty()) {
+                                    val prevIdx = if (activeMatchIndex <= 0) matches.lastIndex else activeMatchIndex - 1
+                                    activeMatchIndex = prevIdx
+                                    val m = matches[prevIdx]
+                                    onNavigateToMatch(m.first, m.last + 1)
+                                }
+                            },
+                            enabled = matches.isNotEmpty(),
+                            modifier = Modifier.size(34.dp).testTag("find_replace_prev_btn")
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Ocorrência anterior")
+                        }
+                        IconButton(
+                            onClick = {
+                                if (matches.isNotEmpty()) {
+                                    val nextIdx = (activeMatchIndex + 1) % matches.size
+                                    activeMatchIndex = nextIdx
+                                    val m = matches[nextIdx]
+                                    onNavigateToMatch(m.first, m.last + 1)
+                                }
+                            },
+                            enabled = matches.isNotEmpty(),
+                            modifier = Modifier.size(34.dp).testTag("find_replace_next_btn")
+                        ) {
+                            Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Próxima ocorrência")
+                        }
+                    }
+                }
+
+                HorizontalDivider()
 
                 OutlinedTextField(
                     value = replaceText,
                     onValueChange = { replaceText = it },
-                    label = { Text("Substituir por") },
+                    label = { Text("Substituir por (opcional)") },
                     singleLine = true,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("find_replace_replacement_input")
                 )
+
+                // Parallel single & batch replace buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            if (matches.isNotEmpty()) {
+                                val target = matches[activeMatchIndex.coerceIn(0, matches.lastIndex)]
+                                onReplaceSingle(target.first, target.last + 1, replaceText)
+                            }
+                        },
+                        enabled = matches.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("find_replace_single_btn")
+                    ) {
+                        Text("Substituir", fontSize = 12.sp, maxLines = 1)
+                    }
+                    Button(
+                        onClick = {
+                            if (matches.isNotEmpty()) {
+                                onReplaceAll(findText, replaceText, ignoreCase)
+                            }
+                        },
+                        enabled = matches.isNotEmpty(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("find_replace_all_btn")
+                    ) {
+                        Text(
+                            text = if (matches.isNotEmpty()) "Tudo (${matches.size})" else "Tudo",
+                            fontSize = 12.sp,
+                            maxLines = 1
+                        )
+                    }
+                }
             }
         },
         confirmButton = {
-            Button(
-                onClick = {
-                    if (findText.isNotEmpty()) {
-                        onReplace(findText, replaceText)
-                        onDismiss()
-                    }
-                },
-                enabled = findText.isNotEmpty()
-            ) {
-                Text("Substituir Tudo")
-            }
-        },
-        dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Cancelar")
+                Text("Fechar")
             }
         }
     )

@@ -167,7 +167,7 @@ object InlineMarkdownHelper {
                 continue
             }
 
-            // 1. LaTeX Block Math: $$formula$$
+            // 1. LaTeX Block Math: $$formula$$ or \[formula\]
             if (rawText.startsWith("$$", i)) {
                 val end = rawText.indexOf("$$", i + 2)
                 if (end != -1 && (end - i) <= maxInlineScanChars) {
@@ -177,8 +177,17 @@ object InlineMarkdownHelper {
                     continue
                 }
             }
+            if (rawText.startsWith("\\[", i)) {
+                val end = rawText.indexOf("\\]", i + 2)
+                if (end != -1 && (end - i) <= maxInlineScanChars) {
+                    atomics.add(AtomicToken(AtomicKind.MATH_BLOCK, i, end + 2, rawText.substring(i + 2, end)))
+                    for (k in i until end + 2) protectedChars[k] = true
+                    i = end + 2
+                    continue
+                }
+            }
 
-            // 2. LaTeX Inline Math: $formula$ (same line, bounded length)
+            // 2. LaTeX Inline Math: $formula$ or \(formula\) (same line, bounded length)
             if (rawText[i] == '$' && !rawText.startsWith("$$", i)) {
                 val lineBreak = rawText.indexOf('\n', i + 1)
                 val end = rawText.indexOf('$', i + 1)
@@ -187,6 +196,78 @@ object InlineMarkdownHelper {
                     for (k in i until end + 1) protectedChars[k] = true
                     i = end + 1
                     continue
+                }
+            }
+            if (rawText.startsWith("\\(", i)) {
+                val lineBreak = rawText.indexOf('\n', i + 2)
+                val end = rawText.indexOf("\\)", i + 2)
+                if (end > i + 2 && (lineBreak == -1 || end < lineBreak) && (end - i) <= maxInlineScanChars) {
+                    atomics.add(AtomicToken(AtomicKind.MATH_INLINE, i, end + 2, rawText.substring(i + 2, end)))
+                    for (k in i until end + 2) protectedChars[k] = true
+                    i = end + 2
+                    continue
+                }
+            }
+
+            // 2b. Bare LaTeX inline run starting with structured commands like \mathbf{...}\mathbf{...}, \frac{...}{...}, \sqrt{...}, \ce{...}
+            if (rawText[i] == '\\') {
+                val bareLatexPrefixes = listOf("\\mathbf", "\\mathrm", "\\mathit", "\\textbf", "\\textit", "\\frac", "\\dfrac", "\\tfrac", "\\sqrt", "\\ce")
+                val matchedCmd = bareLatexPrefixes.firstOrNull { cmd ->
+                    rawText.startsWith(cmd, i) && rawText.getOrNull(i + cmd.length)?.let { it == '{' || it == '[' || it.isWhitespace() } == true
+                }
+                if (matchedCmd != null) {
+                    var scan = i
+                    var hasBraceGroup = false
+                    while (scan < n && (scan - i) <= maxInlineScanChars && rawText[scan] != '\n') {
+                        val ch = rawText[scan]
+                        if (ch == '\\') {
+                            scan++
+                            while (scan < n && rawText[scan].isLetter()) scan++
+                            while (scan < n && rawText[scan] == '[') {
+                                val closeBr = rawText.indexOf(']', scan + 1)
+                                if (closeBr == -1 || closeBr > scan + 64) break
+                                scan = closeBr + 1
+                            }
+                            while (scan < n && rawText[scan] == '{') {
+                                var depth = 1
+                                scan++
+                                hasBraceGroup = true
+                                while (scan < n && depth > 0) {
+                                    when (rawText[scan]) {
+                                        '\\' -> scan += 2
+                                        '{' -> { depth++; scan++ }
+                                        '}' -> { depth--; scan++ }
+                                        else -> scan++
+                                    }
+                                }
+                            }
+                            while (scan < n && (rawText[scan] == '_' || rawText[scan] == '^')) {
+                                scan++
+                                if (scan < n && rawText[scan] == '{') {
+                                    var d = 1
+                                    scan++
+                                    while (scan < n && d > 0) {
+                                        when (rawText[scan]) {
+                                            '\\' -> scan += 2
+                                            '{' -> { d++; scan++ }
+                                            '}' -> { d--; scan++ }
+                                            else -> scan++
+                                        }
+                                    }
+                                } else if (scan < n) {
+                                    scan++
+                                }
+                            }
+                        } else {
+                            break
+                        }
+                    }
+                    if (hasBraceGroup && scan > i + 3) {
+                        atomics.add(AtomicToken(AtomicKind.MATH_INLINE, i, scan, rawText.substring(i, scan)))
+                        for (k in i until scan) protectedChars[k] = true
+                        i = scan
+                        continue
+                    }
                 }
             }
 
