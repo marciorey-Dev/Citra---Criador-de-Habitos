@@ -2,7 +2,6 @@ package com.example.ui.screens.organization.notes
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.ParagraphStyle
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontFamily
@@ -10,7 +9,6 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.unit.sp
 import com.example.util.InlineMarkdownHelper
 
@@ -122,19 +120,20 @@ object ObsidianMarkdownEngine {
         selection: TextRange,
         primaryColor: Color,
         textColor: Color,
-        isDarkBg: Boolean
+        isDarkBg: Boolean,
+        hasSelection: Boolean = true
     ): AnnotatedString {
         if (text.isEmpty()) return AnnotatedString("")
 
         return try {
             val textLen = text.length
             val builder = AnnotatedString.Builder(text)
-            val cursor = selection.start.coerceIn(0, textLen)
-            val cursorLine = findCursorLine(text, cursor)
+            val cursor = if (hasSelection) selection.start.coerceIn(0, textLen) else 0
+            val cursorLine = if (hasSelection) findCursorLine(text, cursor) else CursorLineInfo(-1, 0, 0, "")
 
             val isHugeDoc = textLen > LARGE_DOC_CHAR_THRESHOLD
-            val windowStart = (cursor - CURSOR_WINDOW_CHARS).coerceAtLeast(0)
-            val windowEnd = (cursor + CURSOR_WINDOW_CHARS).coerceAtMost(textLen)
+            val windowStart = if (hasSelection) (cursor - CURSOR_WINDOW_CHARS).coerceAtLeast(0) else 0
+            val windowEnd = if (hasSelection) (cursor + CURSOR_WINDOW_CHARS).coerceAtMost(textLen) else minOf(textLen, CURSOR_WINDOW_CHARS)
             val spanCounter = intArrayOf(0)
 
             var lineStart = 0
@@ -173,16 +172,9 @@ object ObsidianMarkdownEngine {
                             applyHeaderStyle(builder, lineStart, contentEnd, indentLen + 2, 24, isActive, primaryColor, textLen, spanCounter)
                         }
 
-                        // Checklists (with paragraph indentation)
+                        // Checklists
                         trimmedPreview.startsWith("- [ ] ") || trimmedPreview.startsWith("* [ ] ") -> {
                             val prefixEnd = (lineStart + indentLen + 6).coerceAtMost(contentEnd)
-                            if (lineStart < contentEnd) {
-                                builder.addStyle(
-                                    ParagraphStyle(textIndent = TextIndent(firstLine = 16.sp, restLine = 36.sp)),
-                                    lineStart,
-                                    contentEnd
-                                )
-                            }
                             safeAddStyle(
                                 builder,
                                 SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold),
@@ -194,13 +186,6 @@ object ObsidianMarkdownEngine {
                         }
                         trimmedPreview.startsWith("- [x] ", ignoreCase = true) || trimmedPreview.startsWith("* [x] ", ignoreCase = true) -> {
                             val prefixEnd = (lineStart + indentLen + 6).coerceAtMost(contentEnd)
-                            if (lineStart < contentEnd) {
-                                builder.addStyle(
-                                    ParagraphStyle(textIndent = TextIndent(firstLine = 16.sp, restLine = 36.sp)),
-                                    lineStart,
-                                    contentEnd
-                                )
-                            }
                             safeAddStyle(
                                 builder,
                                 SpanStyle(color = Color(0xFF10B981), fontWeight = FontWeight.Bold),
@@ -221,16 +206,9 @@ object ObsidianMarkdownEngine {
                             }
                         }
 
-                        // Bullet Lists (with paragraph indentation)
+                        // Bullet Lists
                         trimmedPreview.startsWith("- ") || trimmedPreview.startsWith("* ") || trimmedPreview.startsWith("• ") -> {
                             val prefixEnd = (lineStart + indentLen + 2).coerceAtMost(contentEnd)
-                            if (lineStart < contentEnd) {
-                                builder.addStyle(
-                                    ParagraphStyle(textIndent = TextIndent(firstLine = 16.sp, restLine = 32.sp)),
-                                    lineStart,
-                                    contentEnd
-                                )
-                            }
                             safeAddStyle(
                                 builder,
                                 SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold),
@@ -241,17 +219,10 @@ object ObsidianMarkdownEngine {
                             )
                         }
 
-                        // Ordered Lists: Arabic (1. ), Roman (I. ), Alpha (a) ) with paragraph indentation
+                        // Ordered Lists: Arabic (1. ), Roman (I. ), Alpha (a) )
                         ORDERED_LIST_PREVIEW_REGEX.find(trimmedPreview) != null -> {
                             val match = ORDERED_LIST_PREVIEW_REGEX.find(trimmedPreview)!!
                             val prefixEnd = (lineStart + indentLen + match.value.length).coerceAtMost(contentEnd)
-                            if (lineStart < contentEnd) {
-                                builder.addStyle(
-                                    ParagraphStyle(textIndent = TextIndent(firstLine = 16.sp, restLine = 34.sp)),
-                                    lineStart,
-                                    contentEnd
-                                )
-                            }
                             safeAddStyle(
                                 builder,
                                 SpanStyle(color = primaryColor, fontWeight = FontWeight.Bold),

@@ -1455,16 +1455,20 @@ private fun AudioBlockPlayer(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val infiniteTransition = rememberInfiniteTransition(label = "audio_eq")
-    val eqPulse by infiniteTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(520, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eq_pulse"
-    )
+    val eqPulse = if (isPlayingThis) {
+        val infiniteTransition = rememberInfiniteTransition(label = "audio_eq")
+        infiniteTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(520, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eq_pulse"
+        ).value
+    } else {
+        1f
+    }
     val waveformHeights = remember(block.url) {
         val seed = block.url.hashCode()
         List(26) { i ->
@@ -1670,53 +1674,46 @@ private fun AudioBlockPlayer(
                 Column(modifier = Modifier.weight(1f)) {
                     val progressRatio = if (duration > 0) (currentPosition.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
 
-                    // Interactive visual waveform bars
+                    // Interactive visual waveform bars (single unified scrubber)
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(22.dp)
-                            .padding(horizontal = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .height(28.dp)
+                            .padding(horizontal = 2.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         waveformHeights.forEachIndexed { idx, baseH ->
-                            val barFraction = (idx + 0.5f) / waveformHeights.size.toFloat()
-                            val active = progressRatio >= barFraction
+                            val barFraction = (idx + 1).toFloat() / waveformHeights.size.toFloat()
+                            val active = progressRatio >= barFraction && progressRatio > 0f
                             val dynamicScale = if (isPlayingThis) {
                                 (0.75f + 0.25f * if (idx % 2 == 0) eqPulse else (1.3f - eqPulse)).coerceIn(0.4f, 1f)
                             } else 1f
                             Box(
                                 modifier = Modifier
-                                    .width(3.dp)
-                                    .fillMaxHeight((baseH * dynamicScale).coerceIn(0.22f, 1f))
-                                    .clip(RoundedCornerShape(2.dp))
-                                    .background(
-                                        if (active) accent
-                                        else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
-                                    )
+                                    .weight(1f)
+                                    .fillMaxHeight()
                                     .clickable {
                                         if (duration > 0) {
                                             NoteAudioPlaybackManager.seekTo((barFraction * duration).toInt())
                                         }
-                                    }
-                            )
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth(0.72f)
+                                        .height((26f * baseH * dynamicScale).coerceIn(5f, 26f).dp)
+                                        .background(
+                                            color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                            shape = RoundedCornerShape(3.dp)
+                                        )
+                                )
+                            }
                         }
                     }
 
-                    Slider(
-                        value = progressRatio,
-                        onValueChange = { ratio ->
-                            if (duration > 0) {
-                                NoteAudioPlaybackManager.seekTo((ratio * duration).toInt())
-                            }
-                        },
-                        colors = SliderDefaults.colors(
-                            thumbColor = accent,
-                            activeTrackColor = accent,
-                            inactiveTrackColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                        ),
-                        modifier = Modifier.fillMaxWidth().height(20.dp)
-                    )
+                    Spacer(modifier = Modifier.height(4.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -1484,32 +1484,34 @@ fun FullScreenNoteEditor(
                                     } else {
                                         TextRange(segText.length)
                                     }
-                                    val localFieldVal = TextFieldValue(text = segText, selection = localSel)
-                                    val vtSel = if (cursorInsideSeg) localSel else TextRange(-1)
+                                    val vtSel = if (cursorInsideSeg) localSel else TextRange.Zero
 
                                     BasicTextField(
-                                        value = localFieldVal,
+                                        value = TextFieldValue(text = segText, selection = localSel),
                                         onValueChange = { rawLocalVal ->
+                                            val curText = editorValue.text
+                                            val sStart = dispStart.coerceIn(0, curText.length)
+                                            val sEnd = dispEnd.coerceIn(sStart, curText.length)
                                             if (isHistoryApplying) {
                                                 isHistoryApplying = false
-                                                val restoredText = editorValue.text.substring(0, dispStart) + rawLocalVal.text + editorValue.text.substring(dispEnd)
+                                                val restoredText = curText.substring(0, sStart) + rawLocalVal.text + curText.substring(sEnd)
                                                 val restoredSel = TextRange(
-                                                    (dispStart + rawLocalVal.selection.start).coerceIn(0, restoredText.length),
-                                                    (dispStart + rawLocalVal.selection.end).coerceIn(0, restoredText.length)
+                                                    (sStart + rawLocalVal.selection.start).coerceIn(0, restoredText.length),
+                                                    (sStart + rawLocalVal.selection.end).coerceIn(0, restoredText.length)
                                                 )
                                                 editorValue = TextFieldValue(restoredText, restoredSel)
                                                 return@BasicTextField
                                             }
-                                            val rawGlobalText = editorValue.text.substring(0, dispStart) + rawLocalVal.text + editorValue.text.substring(dispEnd)
+                                            val rawGlobalText = curText.substring(0, sStart) + rawLocalVal.text + curText.substring(sEnd)
                                             val rawGlobalSel = TextRange(
-                                                (dispStart + rawLocalVal.selection.start).coerceIn(0, rawGlobalText.length),
-                                                (dispStart + rawLocalVal.selection.end).coerceIn(0, rawGlobalText.length)
+                                                (sStart + rawLocalVal.selection.start).coerceIn(0, rawGlobalText.length),
+                                                (sStart + rawLocalVal.selection.end).coerceIn(0, rawGlobalText.length)
                                             )
                                             val rawNewVal = TextFieldValue(rawGlobalText, rawGlobalSel)
                                             val newVal = ObsidianMarkdownEngine.handleNewlineAutoContinue(editorValue, rawNewVal)
-                                            if (newVal.text != editorValue.text) {
+                                            if (newVal.text != curText) {
                                                 val now = System.currentTimeMillis()
-                                                val textDiff = kotlin.math.abs(newVal.text.length - editorValue.text.length)
+                                                val textDiff = kotlin.math.abs(newVal.text.length - curText.length)
                                                 val isWordBoundary = newVal.text.endsWith(" ") || newVal.text.endsWith("\n") ||
                                                     newVal.text.endsWith(".") || newVal.text.endsWith(",") ||
                                                     newVal.text.endsWith(";") || newVal.text.endsWith(":")
@@ -1518,7 +1520,7 @@ fun FullScreenNoteEditor(
 
                                                 if (undoStack.isEmpty() || isWordBoundary || isTimeElapsed || isLargeChange) {
                                                     val maxHistory = if (newVal.text.length > 20_000) 15 else 80
-                                                    if (undoStack.isEmpty() || undoStack.last().text != editorValue.text) {
+                                                    if (undoStack.isEmpty() || undoStack.last().text != curText) {
                                                         undoStack.add(editorValue)
                                                         while (undoStack.size > maxHistory) undoStack.removeAt(0)
                                                     }
@@ -1527,8 +1529,8 @@ fun FullScreenNoteEditor(
                                                 }
                                                 lastTypingTime = now
 
-                                                if (textDiff in 1..6 && newVal.text.length < 30_000 && editorValue.text.length < 30_000) {
-                                                    val oldLines = editorValue.text.lines()
+                                                if (textDiff in 1..6 && newVal.text.length < 30_000 && curText.length < 30_000) {
+                                                    val oldLines = curText.lines()
                                                     val newLines = newVal.text.lines()
                                                     if (oldLines.size == newLines.size) {
                                                         for (i in oldLines.indices) {
@@ -1564,7 +1566,7 @@ fun FullScreenNoteEditor(
                                             imeAction = ImeAction.Default
                                         ),
                                         cursorBrush = SolidColor(primaryColor),
-                                        visualTransformation = remember(vtSel, isDarkBg, primaryColor, textColor) {
+                                        visualTransformation = remember(vtSel, cursorInsideSeg, isDarkBg, primaryColor, textColor) {
                                             VisualTransformation { text ->
                                                 val styled = try {
                                                     val result = ObsidianMarkdownEngine.buildLivePreviewAnnotatedString(
@@ -1572,7 +1574,8 @@ fun FullScreenNoteEditor(
                                                         selection = vtSel,
                                                         primaryColor = primaryColor,
                                                         textColor = textColor,
-                                                        isDarkBg = isDarkBg
+                                                        isDarkBg = isDarkBg,
+                                                        hasSelection = cursorInsideSeg
                                                     )
                                                     if (result.length == text.text.length) result else text
                                                 } catch (_: Throwable) {
@@ -3198,16 +3201,20 @@ private fun ObsidianWhatsAppAudioPlayer(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val eqTransition = rememberInfiniteTransition(label = "obsidian_audio_eq")
-    val eqPulse by eqTransition.animateFloat(
-        initialValue = 0.35f,
-        targetValue = 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(550),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "eqPulse"
-    )
+    val eqPulse = if (isPlaying) {
+        val eqTransition = rememberInfiniteTransition(label = "obsidian_audio_eq")
+        eqTransition.animateFloat(
+            initialValue = 0.35f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(550),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "eqPulse"
+        ).value
+    } else {
+        1.0f
+    }
     val waveformHeights = remember(token.url) {
         val seed = (token.url.hashCode().takeIf { it != 0 } ?: 1337)
         List(26) { idx ->
