@@ -1,5 +1,6 @@
 package com.example.ui.screens.settings
 
+import android.Manifest
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -54,6 +55,31 @@ fun SettingsDialog(
     val defaultTaskAlertMode by viewModel.defaultTaskAlertMode.collectAsState()
     val onboardingProfileAnswers by viewModel.onboardingProfileAnswers.collectAsState()
     val localDisplayName by viewModel.localDisplayName.collectAsState()
+    val categories by viewModel.categories.collectAsState()
+
+    // Google Calendar Sync States
+    val hasCalendarPermission by viewModel.hasCalendarPermission.collectAsState()
+    val calendarSyncEnabled by viewModel.calendarSyncEnabled.collectAsState()
+    val targetCalendarId by viewModel.targetCalendarId.collectAsState()
+    val deviceCalendars by viewModel.deviceCalendars.collectAsState()
+    val hiddenExternalCalendarIds by viewModel.hiddenExternalCalendarIds.collectAsState()
+    val excludedCalendarSyncCategories by viewModel.excludedCalendarSyncCategories.collectAsState()
+    val calendarDefaultDurationMinutes by viewModel.calendarDefaultDurationMinutes.collectAsState()
+    val calendarMarkCompletedInTitle by viewModel.calendarMarkCompletedInTitle.collectAsState()
+    val showExternalEventsInCalendar by viewModel.showExternalEventsInCalendar.collectAsState()
+    val isCalendarSyncing by viewModel.isCalendarSyncing.collectAsState()
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.READ_CALENDAR] == true &&
+            perms[Manifest.permission.WRITE_CALENDAR] == true
+        viewModel.onCalendarPermissionsResult(granted)
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.refreshCalendarPermissionAndCalendars()
+    }
 
     // Finance Module States
     val financesEnabled by viewModel.financesEnabled.collectAsState()
@@ -891,6 +917,239 @@ fun SettingsDialog(
                                     onCheckedChange = { viewModel.setStickyNoteToolbar(it) },
                                     modifier = Modifier.testTag("settings_sticky_toolbar_switch")
                                 )
+                            }
+                        }
+                    }
+
+                    // 6.5 INTEGRAÇÃO COM GOOGLE AGENDA
+                    item {
+                        Text(
+                            text = "Integração com Google Agenda",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Card(
+                            shape = RoundedCornerShape(16.dp),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (!hasCalendarPermission) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.EventAvailable,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Permissão de Calendário necessária",
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 13.5.sp
+                                            )
+                                            Text(
+                                                text = "Permite enviar tarefas com prazo para a Agenda do aparelho e exibir seus compromissos no Citra.",
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Button(
+                                        onClick = {
+                                            calendarPermissionLauncher.launch(
+                                                arrayOf(
+                                                    Manifest.permission.READ_CALENDAR,
+                                                    Manifest.permission.WRITE_CALENDAR
+                                                )
+                                            )
+                                        },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_connect_google_calendar_btn"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text("Conectar Google Agenda", fontWeight = FontWeight.Bold)
+                                    }
+                                } else {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Sincronizar tarefas com prazo", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                            Text(
+                                                "Envia tarefas agendadas por padrão para o calendário selecionado",
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = calendarSyncEnabled,
+                                            onCheckedChange = { viewModel.setCalendarSyncEnabled(it) },
+                                            modifier = Modifier.testTag("settings_calendar_sync_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Mostrar eventos no Calendário", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                            Text(
+                                                "Exibe compromissos da Agenda na linha do tempo do Citra",
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = showExternalEventsInCalendar,
+                                            onCheckedChange = { viewModel.setShowExternalEventsInCalendar(it) },
+                                            modifier = Modifier.testTag("settings_show_external_events_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text("Marcar concluídas com [✓]", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                            Text(
+                                                "Adiciona [✓] no título do evento ao concluir a tarefa",
+                                                fontSize = 11.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                        Switch(
+                                            checked = calendarMarkCompletedInTitle,
+                                            onCheckedChange = { viewModel.setCalendarMarkCompletedInTitle(it) },
+                                            modifier = Modifier.testTag("settings_calendar_mark_completed_switch")
+                                        )
+                                    }
+
+                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
+
+                                    Text("Duração padrão dos eventos:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                    LazyRow(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        items(listOf(15, 30, 45, 60)) { mins ->
+                                            FilterChip(
+                                                selected = calendarDefaultDurationMinutes == mins,
+                                                onClick = { viewModel.setCalendarDefaultDurationMinutes(mins) },
+                                                label = { Text("$mins min", fontSize = 12.sp) }
+                                            )
+                                        }
+                                    }
+
+                                    val writableCalendars = remember(deviceCalendars) {
+                                        deviceCalendars.filter { it.isWritable }.ifEmpty { deviceCalendars }
+                                    }
+                                    if (writableCalendars.isNotEmpty()) {
+                                        Text("Agenda de destino (escrita):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            item {
+                                                FilterChip(
+                                                    selected = targetCalendarId == null,
+                                                    onClick = { viewModel.setTargetCalendarId(null) },
+                                                    label = { Text("Principal (auto)", fontSize = 11.5.sp) }
+                                                )
+                                            }
+                                            items(writableCalendars, key = { it.id }) { cal ->
+                                                val calTitle = cal.displayName.ifBlank { cal.accountName }
+                                                FilterChip(
+                                                    selected = targetCalendarId == cal.id,
+                                                    onClick = { viewModel.setTargetCalendarId(cal.id) },
+                                                    label = { Text(calTitle, fontSize = 11.5.sp, maxLines = 1) }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (deviceCalendars.isNotEmpty()) {
+                                        Text("Agendas visíveis no Citra:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(deviceCalendars, key = { it.id }) { cal ->
+                                                val isVisible = !hiddenExternalCalendarIds.contains(cal.id)
+                                                val calTitle = cal.displayName.ifBlank { cal.accountName }
+                                                FilterChip(
+                                                    selected = isVisible,
+                                                    onClick = { viewModel.setExternalCalendarVisible(cal.id, !isVisible) },
+                                                    label = { Text(calTitle, fontSize = 11.5.sp, maxLines = 1) }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (categories.isNotEmpty()) {
+                                        Text("Sincronizar por categoria:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                        LazyRow(
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            items(categories, key = { it.name }) { cat ->
+                                                val catEnabled = !excludedCalendarSyncCategories.contains(cat.name.trim().lowercase())
+                                                FilterChip(
+                                                    selected = catEnabled,
+                                                    onClick = { viewModel.setCategoryCalendarSyncEnabled(cat.name, !catEnabled) },
+                                                    label = { Text("${cat.emoji} ${cat.name}", fontSize = 11.5.sp) }
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    OutlinedButton(
+                                        onClick = { viewModel.syncGoogleCalendarNow(showToast = true) },
+                                        enabled = !isCalendarSyncing,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("settings_calendar_sync_now_btn"),
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        if (isCalendarSyncing) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(16.dp),
+                                                strokeWidth = 2.dp
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Sincronizando...")
+                                        } else {
+                                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text("Sincronizar Agora", fontWeight = FontWeight.SemiBold)
+                                        }
+                                    }
+                                }
                             }
                         }
                     }

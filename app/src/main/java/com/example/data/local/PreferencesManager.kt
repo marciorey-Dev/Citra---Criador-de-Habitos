@@ -158,6 +158,50 @@ class PreferencesManager(private val context: Context) {
     private val _financesSetupCompleted = MutableStateFlow(prefs.getBoolean("finances_setup_completed", false))
     val financesSetupCompleted: StateFlow<Boolean> = _financesSetupCompleted.asStateFlow()
 
+    // Google Calendar (CalendarContract) Sync Preferences
+    private val _calendarSyncEnabled = MutableStateFlow(prefs.getBoolean("calendar_sync_enabled", false))
+    val calendarSyncEnabled: StateFlow<Boolean> = _calendarSyncEnabled.asStateFlow()
+
+    private val _targetCalendarId = MutableStateFlow<Long?>(
+        prefs.getLong("target_calendar_id", -1L).takeIf { it > 0L }
+    )
+    val targetCalendarId: StateFlow<Long?> = _targetCalendarId.asStateFlow()
+
+    private val _hiddenExternalCalendarIds = MutableStateFlow(
+        prefs.getStringSet("hidden_external_calendar_ids", emptySet())
+            ?.mapNotNull { it.trim().toLongOrNull() }
+            ?.toSet()
+            ?: emptySet()
+    )
+    val hiddenExternalCalendarIds: StateFlow<Set<Long>> = _hiddenExternalCalendarIds.asStateFlow()
+
+    private val _excludedCalendarSyncCategories = MutableStateFlow(
+        prefs.getStringSet("excluded_calendar_sync_categories", emptySet())
+            ?.map { it.trim() }
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+    )
+    val excludedCalendarSyncCategories: StateFlow<Set<String>> = _excludedCalendarSyncCategories.asStateFlow()
+
+    private val _calendarDefaultDurationMinutes = MutableStateFlow(
+        prefs.getInt("calendar_default_duration_mins", 30).coerceIn(10, 240)
+    )
+    val calendarDefaultDurationMinutes: StateFlow<Int> = _calendarDefaultDurationMinutes.asStateFlow()
+
+    private val _calendarMarkCompletedInTitle = MutableStateFlow(
+        prefs.getBoolean("calendar_mark_completed_in_title", true)
+    )
+    val calendarMarkCompletedInTitle: StateFlow<Boolean> = _calendarMarkCompletedInTitle.asStateFlow()
+
+    private val _showExternalEventsInCalendar = MutableStateFlow(
+        prefs.getBoolean("show_external_events_in_calendar", true)
+    )
+    val showExternalEventsInCalendar: StateFlow<Boolean> = _showExternalEventsInCalendar.asStateFlow()
+
+    private val _calendarLastSyncedAt = MutableStateFlow(prefs.getLong("calendar_last_synced_at", 0L))
+    val calendarLastSyncedAt: StateFlow<Long> = _calendarLastSyncedAt.asStateFlow()
+
     private val _financeDefaultCurrency = MutableStateFlow(prefs.getString("finance_default_currency", "AOA") ?: "AOA")
     val financeDefaultCurrency: StateFlow<String> = _financeDefaultCurrency.asStateFlow()
 
@@ -517,7 +561,14 @@ class PreferencesManager(private val context: Context) {
             "finance_pin_code" to (_financePinCode.value ?: ""),
             "finance_biometric_enabled" to _financeBiometricEnabled.value,
             "default_task_alert_mode" to _defaultTaskAlertMode.value,
-            "onboarding_profile_answers_json" to _onboardingProfileAnswers.value.toJsonString()
+            "onboarding_profile_answers_json" to _onboardingProfileAnswers.value.toJsonString(),
+            "calendar_sync_enabled" to _calendarSyncEnabled.value,
+            "target_calendar_id" to (_targetCalendarId.value ?: -1L),
+            "hidden_external_calendar_ids" to _hiddenExternalCalendarIds.value.map { it.toString() }.sorted(),
+            "excluded_calendar_sync_categories" to _excludedCalendarSyncCategories.value.sorted(),
+            "calendar_default_duration_mins" to _calendarDefaultDurationMinutes.value,
+            "calendar_mark_completed_in_title" to _calendarMarkCompletedInTitle.value,
+            "show_external_events_in_calendar" to _showExternalEventsInCalendar.value
         )
         return result
     }
@@ -717,6 +768,40 @@ class PreferencesManager(private val context: Context) {
             val parsed = OnboardingProfileAnswers.fromJsonString(rawJson)
             editor.putString("onboarding_profile_answers_json", parsed.toJsonString())
             _onboardingProfileAnswers.value = parsed
+        }
+        (map["calendar_sync_enabled"] as? Boolean)?.let {
+            editor.putBoolean("calendar_sync_enabled", it)
+            _calendarSyncEnabled.value = it
+        }
+        (map["target_calendar_id"] as? Number)?.toLong()?.let { calId ->
+            if (calId > 0L) {
+                editor.putLong("target_calendar_id", calId)
+                _targetCalendarId.value = calId
+            } else {
+                editor.remove("target_calendar_id")
+                _targetCalendarId.value = null
+            }
+        }
+        toStringSet(map["hidden_external_calendar_ids"])?.let { ids ->
+            editor.putStringSet("hidden_external_calendar_ids", ids)
+            _hiddenExternalCalendarIds.value = ids.mapNotNull { it.toLongOrNull() }.toSet()
+        }
+        toStringSet(map["excluded_calendar_sync_categories"])?.let { cats ->
+            editor.putStringSet("excluded_calendar_sync_categories", cats)
+            _excludedCalendarSyncCategories.value = cats
+        }
+        (map["calendar_default_duration_mins"] as? Number)?.toInt()?.let { mins ->
+            val safe = mins.coerceIn(10, 240)
+            editor.putInt("calendar_default_duration_mins", safe)
+            _calendarDefaultDurationMinutes.value = safe
+        }
+        (map["calendar_mark_completed_in_title"] as? Boolean)?.let {
+            editor.putBoolean("calendar_mark_completed_in_title", it)
+            _calendarMarkCompletedInTitle.value = it
+        }
+        (map["show_external_events_in_calendar"] as? Boolean)?.let {
+            editor.putBoolean("show_external_events_in_calendar", it)
+            _showExternalEventsInCalendar.value = it
         }
 
         // Standard notification and sound effects settings
@@ -1238,6 +1323,65 @@ class PreferencesManager(private val context: Context) {
     fun setFinanceBiometricEnabled(enabled: Boolean) {
         _financeBiometricEnabled.value = enabled
         prefs.edit().putBoolean("finance_biometric_enabled", enabled).apply()
+    }
+
+    fun setCalendarSyncEnabled(enabled: Boolean) {
+        _calendarSyncEnabled.value = enabled
+        prefs.edit().putBoolean("calendar_sync_enabled", enabled).apply()
+    }
+
+    fun setTargetCalendarId(calendarId: Long?) {
+        _targetCalendarId.value = calendarId?.takeIf { it > 0L }
+        prefs.edit().putLong("target_calendar_id", calendarId ?: -1L).apply()
+    }
+
+    fun setExternalCalendarVisible(calendarId: Long, visible: Boolean) {
+        val current = _hiddenExternalCalendarIds.value.toMutableSet()
+        if (visible) current.remove(calendarId) else current.add(calendarId)
+        _hiddenExternalCalendarIds.value = current
+        prefs.edit().putStringSet("hidden_external_calendar_ids", current.map { it.toString() }.toSet()).apply()
+    }
+
+    fun isExternalCalendarVisible(calendarId: Long): Boolean {
+        return !_hiddenExternalCalendarIds.value.contains(calendarId)
+    }
+
+    fun setCategoryCalendarSyncEnabled(categoryName: String, enabled: Boolean) {
+        val normalized = categoryName.trim()
+        if (normalized.isBlank()) return
+        val current = _excludedCalendarSyncCategories.value.toMutableSet()
+        if (enabled) {
+            current.removeAll { it.equals(normalized, ignoreCase = true) }
+        } else {
+            current.add(normalized)
+        }
+        _excludedCalendarSyncCategories.value = current
+        prefs.edit().putStringSet("excluded_calendar_sync_categories", current).apply()
+    }
+
+    fun isCategoryCalendarSyncEnabled(categoryName: String): Boolean {
+        return _excludedCalendarSyncCategories.value.none { it.equals(categoryName.trim(), ignoreCase = true) }
+    }
+
+    fun setCalendarDefaultDurationMinutes(minutes: Int) {
+        val safe = minutes.coerceIn(10, 240)
+        _calendarDefaultDurationMinutes.value = safe
+        prefs.edit().putInt("calendar_default_duration_mins", safe).apply()
+    }
+
+    fun setCalendarMarkCompletedInTitle(mark: Boolean) {
+        _calendarMarkCompletedInTitle.value = mark
+        prefs.edit().putBoolean("calendar_mark_completed_in_title", mark).apply()
+    }
+
+    fun setShowExternalEventsInCalendar(show: Boolean) {
+        _showExternalEventsInCalendar.value = show
+        prefs.edit().putBoolean("show_external_events_in_calendar", show).apply()
+    }
+
+    fun markCalendarSyncedNow(timestamp: Long = System.currentTimeMillis()) {
+        _calendarLastSyncedAt.value = timestamp
+        prefs.edit().putLong("calendar_last_synced_at", timestamp).apply()
     }
 
     // Default note open mode (EDIT or READ)

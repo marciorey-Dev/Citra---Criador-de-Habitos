@@ -955,7 +955,18 @@ class MainActivity : ComponentActivity() {
                             Screen.Organization -> OrganizationScreen(
                                 viewModel = viewModel,
                                 onNavigateToTimerWithTask = {
-                                    coroutineScope.launch { pagerState.scrollToPage(1) }
+                                    val timerIdx = screens.indexOf(Screen.Timer).coerceAtLeast(1)
+                                    coroutineScope.launch { pagerState.scrollToPage(timerIdx) }
+                                },
+                                onNavigateToTimerWithHabit = {
+                                    val timerIdx = screens.indexOf(Screen.Timer).coerceAtLeast(1)
+                                    coroutineScope.launch { pagerState.scrollToPage(timerIdx) }
+                                },
+                                onNavigateToNotesWithNote = {
+                                    val notesIdx = screens.indexOf(Screen.Notes)
+                                    if (notesIdx >= 0) {
+                                        coroutineScope.launch { pagerState.scrollToPage(notesIdx) }
+                                    }
                                 }
                             )
                             Screen.Notes -> NotesSubTab(
@@ -975,7 +986,13 @@ class MainActivity : ComponentActivity() {
                                 viewModel = viewModel,
                                 onStartPomodoroForTask = {
                                     viewModel.linkTaskToPomodoro(it)
-                                    coroutineScope.launch { pagerState.scrollToPage(1) }
+                                    val timerIdx = screens.indexOf(Screen.Timer).coerceAtLeast(1)
+                                    coroutineScope.launch { pagerState.scrollToPage(timerIdx) }
+                                },
+                                onStartPomodoroForHabit = { habit ->
+                                    viewModel.linkHabitToPomodoro(habit)
+                                    val timerIdx = screens.indexOf(Screen.Timer).coerceAtLeast(1)
+                                    coroutineScope.launch { pagerState.scrollToPage(timerIdx) }
                                 }
                             )
                             Screen.Finances -> com.example.ui.screens.finances.FinancesScreen(
@@ -1031,8 +1048,19 @@ class MainActivity : ComponentActivity() {
                     QuickAddTaskDialog(
                         categories = categories,
                         onDismiss = { showQuickAddTaskDialog = false },
-                        onConfirm = { title, category, priority, dueText, dueTimestamp, minutesBefore ->
-                            viewModel.addTask(title, category, priority, dueText, dueTimestamp, minutesBefore)
+                        onConfirmWithSync = { title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loopAlarm, isDisruptive, syncToCalendar ->
+                            viewModel.addTask(
+                                title = title,
+                                category = category,
+                                priority = priority,
+                                dueDateText = dueText,
+                                dueTimestamp = dueTimestamp,
+                                reminderMinutesBefore = minutesBefore,
+                                customSoundUri = soundUri,
+                                loopAlarm = loopAlarm,
+                                isDisruptive = isDisruptive,
+                                syncToCalendar = syncToCalendar
+                            )
                             showQuickAddTaskDialog = false
                         }
                     )

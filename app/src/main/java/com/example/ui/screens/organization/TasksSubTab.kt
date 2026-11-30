@@ -327,8 +327,19 @@ fun TasksSubTab(
         QuickAddTaskDialog(
             categories = categories,
             onDismiss = { showAddDialog = false },
-            onConfirm = { title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loop, disruptive ->
-                viewModel.addTask(title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loop, disruptive)
+            onConfirmWithSync = { title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loop, disruptive, syncToCal ->
+                viewModel.addTask(
+                    title = title,
+                    category = category,
+                    priority = priority,
+                    dueDateText = dueText,
+                    dueTimestamp = dueTimestamp,
+                    reminderMinutesBefore = minutesBefore,
+                    customSoundUri = soundUri,
+                    loopAlarm = loop,
+                    isDisruptive = disruptive,
+                    syncToCalendar = syncToCal
+                )
                 showAddDialog = false
             }
         )
@@ -820,25 +831,37 @@ fun TaskItemCard(
                     }
                 }
 
-                // Due Date
-                if (task.dueDateText.isNotBlank()) {
+                // Due Date + Calendar Sync Indicator
+                if (task.dueDateText.isNotBlank() || (task.calendarEventId != null && task.syncToCalendar)) {
                     Spacer(modifier = Modifier.width(8.dp))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Default.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = task.dueDateText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                        if (task.calendarEventId != null && task.syncToCalendar) {
+                            Icon(
+                                imageVector = Icons.Default.EventAvailable,
+                                contentDescription = "Sincronizado com Google Agenda",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier
+                                    .size(15.dp)
+                                    .testTag("task_calendar_synced_badge_${task.id}")
+                            )
+                        }
+                        if (task.dueDateText.isNotBlank()) {
+                            Icon(
+                                imageVector = Icons.Default.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.tertiary,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Text(
+                                text = task.dueDateText,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
             }
@@ -861,7 +884,7 @@ fun QuickAddTaskDialog(
         initialDateStr = initialDateStr,
         onlyAskTime = onlyAskTime,
         onDismiss = onDismiss,
-        onConfirm = { title, category, priority, dueText, dueTimestamp, minutesBefore, _, _, _ ->
+        onConfirmWithSync = { title, category, priority, dueText, dueTimestamp, minutesBefore, _, _, _, _ ->
             onConfirm(title, category, priority, dueText, dueTimestamp, minutesBefore)
         }
     )
@@ -876,7 +899,29 @@ fun QuickAddTaskDialog(
     onDismiss: () -> Unit,
     onConfirm: (title: String, category: String, priority: TaskPriority, dueDateText: String, dueTimestamp: Long?, reminderMinutesBefore: Int, customSoundUri: String, loopAlarm: Boolean, isDisruptive: Boolean) -> Unit
 ) {
+    QuickAddTaskDialog(
+        categories = categories,
+        initialTitle = initialTitle,
+        initialDateStr = initialDateStr,
+        onlyAskTime = onlyAskTime,
+        onDismiss = onDismiss,
+        onConfirmWithSync = { title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loopAlarm, disruptive, _ ->
+            onConfirm(title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loopAlarm, disruptive)
+        }
+    )
+}
+
+@Composable
+fun QuickAddTaskDialog(
+    categories: List<Category>,
+    initialTitle: String = "",
+    initialDateStr: String? = null,
+    onlyAskTime: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirmWithSync: (title: String, category: String, priority: TaskPriority, dueDateText: String, dueTimestamp: Long?, reminderMinutesBefore: Int, customSoundUri: String, loopAlarm: Boolean, isDisruptive: Boolean, syncToCalendar: Boolean) -> Unit
+) {
     val context = LocalContext.current
+    val prefs = remember(context) { com.example.data.local.PreferencesManager(context) }
     var title by remember(initialTitle) { mutableStateOf(initialTitle) }
     var category by remember { mutableStateOf(categories.firstOrNull()?.name ?: "Geral") }
     var priority by remember { mutableStateOf(TaskPriority.MEDIA) }
@@ -899,8 +944,8 @@ fun QuickAddTaskDialog(
     var dueDateText by remember(cal) {
         mutableStateOf(SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(cal.time))
     }
-    val defaultAlertMode = remember(context) {
-        com.example.data.local.PreferencesManager(context).defaultTaskAlertMode.value
+    val defaultAlertMode = remember(prefs) {
+        prefs.defaultTaskAlertMode.value
     }
     var reminderMinutesBefore by remember { mutableStateOf(15) }
     var customSoundUri by remember { mutableStateOf("") }
@@ -909,6 +954,10 @@ fun QuickAddTaskDialog(
     }
     var isDisruptive by remember(defaultAlertMode) {
         mutableStateOf(defaultAlertMode == com.example.data.local.ProfileDefaultsResolver.TASK_ALERT_DISRUPTIVE)
+    }
+    var syncToCalendarOverridden by remember { mutableStateOf(false) }
+    var syncToCalendar by remember(prefs, category) {
+        mutableStateOf(prefs.isCategoryCalendarSyncEnabled(category))
     }
     var showMoreOptions by remember { mutableStateOf(false) }
 
@@ -1241,7 +1290,12 @@ fun QuickAddTaskDialog(
                                             ),
                                             modifier = Modifier
                                                 .clip(RoundedCornerShape(14.dp))
-                                                .clickable { category = cat.name }
+                                                .clickable {
+                                                    category = cat.name
+                                                    if (!syncToCalendarOverridden) {
+                                                        syncToCalendar = prefs.isCategoryCalendarSyncEnabled(cat.name)
+                                                    }
+                                                }
                                         ) {
                                             Row(
                                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
@@ -1460,6 +1514,49 @@ fun QuickAddTaskDialog(
                                     )
                                 }
                             }
+
+                            // Sync to Google Calendar Card
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Sincronizar com Google Agenda",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Envia esta tarefa com prazo para a agenda do aparelho",
+                                            fontSize = 11.sp,
+                                            color = subTextColor
+                                        )
+                                    }
+                                    Switch(
+                                        checked = syncToCalendar,
+                                        onCheckedChange = {
+                                            syncToCalendarOverridden = true
+                                            syncToCalendar = it
+                                        },
+                                        modifier = Modifier.testTag("quick_add_task_calendar_sync"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = orangeCta
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
 
@@ -1492,7 +1589,18 @@ fun QuickAddTaskDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
-                                    onConfirm(title.trim(), category, priority, dueDateText, selectedTimestamp, reminderMinutesBefore, customSoundUri, loopAlarm, isDisruptive)
+                                    onConfirmWithSync(
+                                        title.trim(),
+                                        category,
+                                        priority,
+                                        dueDateText,
+                                        selectedTimestamp,
+                                        reminderMinutesBefore,
+                                        customSoundUri,
+                                        loopAlarm,
+                                        isDisruptive,
+                                        syncToCalendar
+                                    )
                                 }
                             },
                             enabled = title.isNotBlank(),
@@ -1539,6 +1647,7 @@ fun EditTaskDialog(
     var customSoundUri by remember { mutableStateOf(task.customSoundUri) }
     var loopAlarm by remember { mutableStateOf(task.loopAlarm) }
     var isDisruptive by remember { mutableStateOf(task.isDisruptive) }
+    var syncToCalendar by remember { mutableStateOf(task.syncToCalendar) }
 
     fun openDateTimePicker() {
         val currentCal = Calendar.getInstance()
@@ -1967,6 +2076,45 @@ fun EditTaskDialog(
                                 )
                             }
                         }
+
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, cardBorder),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Sincronizar com Google Agenda",
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = if (task.calendarEventId != null) "Vinculado ao evento no calendário do aparelho" else "Envia esta tarefa com prazo para a agenda",
+                                        fontSize = 11.sp,
+                                        color = subTextColor
+                                    )
+                                }
+                                Switch(
+                                    checked = syncToCalendar,
+                                    onCheckedChange = { syncToCalendar = it },
+                                    modifier = Modifier.testTag("edit_task_calendar_sync"),
+                                    colors = SwitchDefaults.colors(
+                                        checkedThumbColor = Color.White,
+                                        checkedTrackColor = orangeCta
+                                    )
+                                )
+                            }
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(20.dp))
@@ -2007,7 +2155,8 @@ fun EditTaskDialog(
                                             reminderMinutesBefore = reminderMinutesBefore,
                                             customSoundUri = customSoundUri,
                                             loopAlarm = loopAlarm,
-                                            isDisruptive = isDisruptive
+                                            isDisruptive = isDisruptive,
+                                            syncToCalendar = syncToCalendar
                                         )
                                     )
                                 }

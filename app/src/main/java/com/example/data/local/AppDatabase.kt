@@ -24,9 +24,10 @@ import com.example.data.model.*
         FinanceWallet::class,
         FinanceExchangeRate::class,
         FinanceBudget::class,
-        FinanceRecurringRule::class
+        FinanceRecurringRule::class,
+        HabitLog::class
     ],
-    version = 16,
+    version = 17,
     exportSchema = false
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -38,6 +39,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun achievementDao(): AchievementDao
     abstract fun noteVersionDao(): NoteVersionDao
     abstract fun financeDao(): FinanceDao
+    abstract fun habitLogDao(): HabitLogDao
 
     companion object {
         @Volatile
@@ -254,6 +256,39 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE tasks ADD COLUMN syncToCalendar INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN calendarEventId INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN lastCalendarSyncAt INTEGER DEFAULT NULL")
+                db.execSQL("ALTER TABLE tasks ADD COLUMN sourceExternalEventKey TEXT DEFAULT NULL")
+
+                db.execSQL("ALTER TABLE habits ADD COLUMN habitVariant TEXT NOT NULL DEFAULT 'CHECK'")
+                db.execSQL("ALTER TABLE habits ADD COLUMN targetValue INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE habits ADD COLUMN unit TEXT NOT NULL DEFAULT ''")
+                db.execSQL("ALTER TABLE habits ADD COLUMN stepValue INTEGER NOT NULL DEFAULT 1")
+                db.execSQL("ALTER TABLE habits ADD COLUMN autoJournalMode TEXT NOT NULL DEFAULT 'NONE'")
+                db.execSQL("ALTER TABLE habits ADD COLUMN linkedJournalNoteUuid TEXT DEFAULT NULL")
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS habit_logs (
+                        habitId INTEGER NOT NULL,
+                        dateStr TEXT NOT NULL,
+                        progressValue INTEGER NOT NULL DEFAULT 0,
+                        focusedMinutes INTEGER NOT NULL DEFAULT 0,
+                        status TEXT NOT NULL DEFAULT 'PENDING',
+                        dailyNoteSnippet TEXT NOT NULL DEFAULT '',
+                        updatedAt INTEGER NOT NULL,
+                        PRIMARY KEY(habitId, dateStr)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_logs_habitId` ON `habit_logs` (`habitId`)")
+                db.execSQL("CREATE INDEX IF NOT EXISTS `index_habit_logs_dateStr` ON `habit_logs` (`dateStr`)")
+            }
+        }
+
         fun getInstance(context: Context): AppDatabase {
             return INSTANCE ?: synchronized(this) {
                 val instance = Room.databaseBuilder(
@@ -271,7 +306,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_12_13,
                     MIGRATION_13_14,
                     MIGRATION_14_15,
-                    MIGRATION_15_16
+                    MIGRATION_15_16,
+                    MIGRATION_16_17
                 )
                 .fallbackToDestructiveMigration()
                 .build()

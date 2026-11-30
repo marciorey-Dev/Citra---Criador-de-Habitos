@@ -1,6 +1,7 @@
 package com.example.ui.screens.organization
 
 import android.app.TimePickerDialog
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -36,8 +37,15 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Category
 import com.example.data.model.Habit
+import com.example.data.model.HabitJournalMode
+import com.example.data.model.HabitLog
+import com.example.data.model.HabitVariant
+import com.example.data.model.Note
 import com.example.data.model.calculateWeeklyStreak
 import com.example.data.model.getFrequencyLabel
+import com.example.data.model.getVariantTargetSummary
+import com.example.data.model.resolvedJournalMode
+import com.example.data.model.resolvedVariant
 import com.example.ui.MainViewModel
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.theme.*
@@ -59,9 +67,12 @@ private fun habitCategoryIconFor(category: String): ImageVector {
 
 @Composable
 fun HabitsSubTab(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    onNavigateToTimerWithHabit: (Habit) -> Unit = {},
+    onOpenJournalNote: (Note) -> Unit = {}
 ) {
     val habits by viewModel.habits.collectAsState()
+    val habitLogs by viewModel.habitLogs.collectAsState()
     val categories by viewModel.categories.collectAsState()
     var showAddDialog by remember { mutableStateOf(false) }
     var habitToEdit by remember { mutableStateOf<Habit?>(null) }
@@ -69,6 +80,10 @@ fun HabitsSubTab(
 
     val todayStr = remember {
         SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+    }
+
+    val todayLogsByHabitId = remember(habitLogs, todayStr) {
+        habitLogs.filter { it.dateStr == todayStr }.associateBy { it.habitId }
     }
 
     val pendingTodayCount = remember(habits, todayStr) {
@@ -189,12 +204,22 @@ fun HabitsSubTab(
                     val isDoneToday = habit.completedDatesCsv.split(",")
                         .any { it.trim() == todayStr }
                     val isFirst = habits.firstOrNull()?.id == habit.id
+                    val todayLog = todayLogsByHabitId[habit.id]
 
                     HabitItemCard(
                         habit = habit,
                         isDoneToday = isDoneToday,
                         isFirst = isFirst,
+                        todayLog = todayLog,
                         onToggleToday = { viewModel.toggleHabitToday(habit) },
+                        onStepNumeric = { delta -> viewModel.stepNumericHabit(habit, delta, todayStr) },
+                        onStartTimedFocus = { onNavigateToTimerWithHabit(habit) },
+                        onMarkAvoid = { isRelapse -> viewModel.markAvoidHabitStatus(habit, isRelapse, todayStr) },
+                        onOpenJournal = {
+                            viewModel.openOrCreateHabitJournalNote(habit, todayStr) { note ->
+                                onOpenJournalNote(note)
+                            }
+                        },
                         onEdit = { habitToEdit = habit },
                         onDelete = { habitToDelete = habit }
                     )
@@ -259,8 +284,22 @@ fun HabitsSubTab(
         AddHabitDialog(
             categories = categories,
             onDismiss = { showAddDialog = false },
-            onConfirm = { title, category, emoji, time, leadMinutes, frequency, soundUri, loop ->
-                viewModel.addHabit(title, category, emoji, time, leadMinutes, frequency, soundUri, loop)
+            onConfirm = { title, category, emoji, time, leadMinutes, frequency, soundUri, loop, variant, target, unit, step, journalMode ->
+                viewModel.addHabit(
+                    title = title,
+                    category = category,
+                    iconEmoji = emoji,
+                    reminderTime = time,
+                    reminderLeadMinutes = leadMinutes,
+                    frequencyDays = frequency,
+                    customSoundUri = soundUri,
+                    loopAlarm = loop,
+                    habitVariant = variant,
+                    targetValue = target,
+                    unit = unit,
+                    stepValue = step,
+                    autoJournalMode = journalMode
+                )
                 showAddDialog = false
             }
         )
@@ -297,12 +336,21 @@ fun HabitItemCard(
     habit: Habit,
     isDoneToday: Boolean,
     isFirst: Boolean = false,
+    todayLog: HabitLog? = null,
     onToggleToday: () -> Unit,
+    onStepNumeric: (Int) -> Unit = {},
+    onStartTimedFocus: () -> Unit = {},
+    onMarkAvoid: (Boolean) -> Unit = {},
+    onOpenJournal: () -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val isExpiredToday = remember(isDoneToday, habit.reminderTime) {
-        if (isDoneToday || habit.reminderTime.isBlank() || !habit.reminderTime.contains(":")) {
+    val variant = habit.resolvedVariant
+    val isRelapsedToday = variant == HabitVariant.AVOID && todayLog?.status == HabitLog.STATUS_RELAPSED
+    val isCleanToday = variant == HabitVariant.AVOID && (todayLog?.status == HabitLog.STATUS_CLEAN || isDoneToday)
+
+    val isExpiredToday = remember(isDoneToday, habit.reminderTime, isRelapsedToday) {
+        if (isDoneToday || isRelapsedToday || habit.reminderTime.isBlank() || !habit.reminderTime.contains(":")) {
             false
         } else {
             try {
@@ -321,12 +369,14 @@ fun HabitItemCard(
 
     val isDark = isAppDarkTheme()
     val cardContainer = when {
+        isRelapsedToday -> if (isDark) Color(0xFF2E1C1D) else MaterialTheme.colorScheme.surface
         isDoneToday -> if (isDark) Color(0xFF1E2F23) else MaterialTheme.colorScheme.surface
         isExpiredToday -> if (isDark) Color(0xFF2E1C1D) else MaterialTheme.colorScheme.surface
         else -> MaterialTheme.colorScheme.surface
     }
 
     val cardBorder = when {
+        isRelapsedToday -> MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
         isDoneToday -> if (isDark) Color(0xFF34D399).copy(alpha = 0.5f) else Color(0xFF86EFAC)
         isExpiredToday -> if (isDark) Color(0xFFF87171).copy(alpha = 0.6f) else Color(0xFFFCA5A5)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
@@ -419,10 +469,16 @@ fun HabitItemCard(
 
                 // Status Pill
                 val (statusBg, statusDot, statusText, statusFg) = when {
+                    isRelapsedToday -> listOf(
+                        MaterialTheme.colorScheme.errorContainer,
+                        MaterialTheme.colorScheme.error,
+                        "Recaída hoje",
+                        MaterialTheme.colorScheme.onErrorContainer
+                    )
                     isDoneToday -> listOf(
                         MaterialTheme.colorScheme.secondaryContainer,
                         MaterialTheme.colorScheme.secondary,
-                        "Concluído",
+                        if (variant == HabitVariant.AVOID) "Dia limpo" else "Concluído",
                         MaterialTheme.colorScheme.onSecondaryContainer
                     )
                     isExpiredToday -> listOf(
@@ -530,7 +586,7 @@ fun HabitItemCard(
                             modifier = Modifier.size(15.dp)
                         )
                         Text(
-                            text = "${habit.calculateWeeklyStreak()} dias seguidos",
+                            text = if (variant == HabitVariant.AVOID) "${habit.currentStreak}d limpo" else "${habit.calculateWeeklyStreak()} dias seguidos",
                             style = MaterialTheme.typography.bodySmall,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -538,13 +594,68 @@ fun HabitItemCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
+
+                    if (variant != HabitVariant.CHECK || habit.resolvedJournalMode != HabitJournalMode.NONE) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (variant != HabitVariant.CHECK) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                                ) {
+                                    Text(
+                                        text = habit.getVariantTargetSummary().ifBlank { variant.label },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
+                                ) {
+                                    Text(
+                                        text = "Diário auto",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
 
-                // Check-in & Delete Actions
+                // Journal, Check-in & Delete Actions
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    IconButton(
+                        onClick = onOpenJournal,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("habit_journal_btn_${habit.id}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MenuBook,
+                            contentDescription = "Abrir Diário do Hábito",
+                            tint = if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                            },
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
                     Surface(
                         shape = CircleShape,
                         color = if (isDoneToday) {
@@ -576,7 +687,7 @@ fun HabitItemCard(
 
                     IconButton(
                         onClick = onDelete,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.DeleteOutline,
@@ -586,6 +697,143 @@ fun HabitItemCard(
                         )
                     }
                 }
+            }
+
+            // Variant-Specific Progress & Controls Row
+            when (variant) {
+                HabitVariant.NUMERIC -> {
+                    val target = habit.targetValue.coerceAtLeast(1)
+                    val progress = (todayLog?.progressValue ?: 0).coerceAtLeast(0)
+                    val ratio = (progress.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                    val unitLabel = habit.unit.trim().ifBlank { "un." }
+                    val step = habit.stepValue.coerceAtLeast(1)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$progress / $target $unitLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDoneToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = { onStepNumeric(-step) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("habit_numeric_dec_${habit.id}")
+                                ) {
+                                    Text("-$step", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                                FilledTonalButton(
+                                    onClick = { onStepNumeric(step) },
+                                    contentPadding = PaddingValues(horizontal = 12.dp),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("habit_numeric_inc_${habit.id}")
+                                ) {
+                                    Text("+$step", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                }
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+
+                HabitVariant.TIMED -> {
+                    val targetMin = habit.targetValue.coerceAtLeast(1)
+                    val elapsedMin = maxOf(todayLog?.focusedMinutes ?: 0, todayLog?.progressValue ?: 0).coerceAtLeast(0)
+                    val ratio = (elapsedMin.toFloat() / targetMin.toFloat()).coerceIn(0f, 1f)
+
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "$elapsedMin / $targetMin min hoje",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isDoneToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                            )
+                            FilledTonalButton(
+                                onClick = onStartTimedFocus,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 14.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("habit_start_focus_${habit.id}")
+                            ) {
+                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Iniciar Foco", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { ratio },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+
+                HabitVariant.AVOID -> {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        FilledTonalButton(
+                            onClick = { onMarkAvoid(false) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.filledTonalButtonColors(
+                                containerColor = if (isCleanToday) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("habit_avoid_clean_${habit.id}")
+                        ) {
+                            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Dia Limpo", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+
+                        OutlinedButton(
+                            onClick = { onMarkAvoid(true) },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                contentColor = MaterialTheme.colorScheme.error
+                            ),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("habit_avoid_relapse_${habit.id}")
+                        ) {
+                            Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Recaída", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+
+                HabitVariant.CHECK -> Unit
             }
 
             // Week Day Indicator Pills (S T Q Q S S D)
@@ -653,12 +901,26 @@ fun HabitItemCard(
     }
 }
 
-// Dialogs with custom Antecedência (reminderLeadMinutes) inside
+// Dialogs with compact essential-first layout + collapsible "Mais detalhes"
 @Composable
 fun AddHabitDialog(
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onConfirm: (title: String, category: String, iconEmoji: String, reminderTime: String, reminderLeadMinutes: Int, frequencyDays: String, customSoundUri: String, loopAlarm: Boolean) -> Unit
+    onConfirm: (
+        title: String,
+        category: String,
+        iconEmoji: String,
+        reminderTime: String,
+        reminderLeadMinutes: Int,
+        frequencyDays: String,
+        customSoundUri: String,
+        loopAlarm: Boolean,
+        habitVariant: String,
+        targetValue: Int,
+        unit: String,
+        stepValue: Int,
+        autoJournalMode: String
+    ) -> Unit
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf("") }
@@ -669,6 +931,13 @@ fun AddHabitDialog(
     var frequencyDays by remember { mutableStateOf("ALL") }
     var customSoundUri by remember { mutableStateOf("") }
     var loopAlarm by remember { mutableStateOf(false) }
+
+    var selectedVariant by remember { mutableStateOf(HabitVariant.CHECK) }
+    var targetValueText by remember { mutableStateOf("2000") }
+    var unitText by remember { mutableStateOf("ml") }
+    var stepValueText by remember { mutableStateOf("250") }
+    var autoJournalMode by remember { mutableStateOf(HabitJournalMode.NONE) }
+    var showMoreDetails by remember { mutableStateOf(false) }
 
     fun openTimePicker() {
         val parts = reminderTime.split(":")
@@ -697,7 +966,7 @@ fun AddHabitDialog(
     val greenContainer = if (isDark) Color(0xFF1B3824) else Color(0xFFE8F7ED)
     val greenBorder = if (isDark) Color(0xFF4ADE80) else Color(0xFF48BB78)
     val greenText = if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
-    val orangeCta = Color(0xFFFF6A00)
+    val orangeCta = MaterialTheme.colorScheme.primary
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -723,7 +992,6 @@ fun AddHabitDialog(
                         .verticalScroll(rememberScrollState())
                         .padding(horizontal = 20.dp, vertical = 18.dp)
                 ) {
-                    // Top drag handle pill
                     Box(
                         modifier = Modifier
                             .align(Alignment.CenterHorizontally)
@@ -735,15 +1003,14 @@ fun AddHabitDialog(
                             )
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Header Row: Title & Close Button
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "Novo Hábito Diário",
+                            text = "Novo Hábito",
                             fontSize = 20.sp,
                             fontWeight = FontWeight.Bold,
                             color = textColor
@@ -770,9 +1037,9 @@ fun AddHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Input Field: "Nome do Hábito"
+                    // Essential 1: Title
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = cardBg,
@@ -800,38 +1067,45 @@ fun AddHabitDialog(
                                     fontWeight = FontWeight.Medium,
                                     color = textColor
                                 ),
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("habit_title_input")
                             )
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Emoji Section (interactive tile, keyboard input, and presets)
-                    HabitEmojiSection(
-                        selectedEmoji = selectedEmoji,
-                        onSelectEmoji = { selectedEmoji = it }
+                    // Essential 2: Variant + Conditional Target Inputs
+                    HabitVariantSelectorSection(
+                        selectedVariant = selectedVariant,
+                        onSelectVariant = { next ->
+                            selectedVariant = next
+                            if (next == HabitVariant.TIMED && targetValueText.toIntOrNull()?.let { it > 180 } != false) {
+                                targetValueText = "25"
+                            } else if (next == HabitVariant.NUMERIC && targetValueText == "25") {
+                                targetValueText = "2000"
+                            }
+                        },
+                        targetValueText = targetValueText,
+                        onTargetValueChange = { targetValueText = it },
+                        unitText = unitText,
+                        onUnitChange = { unitText = it },
+                        stepValueText = stepValueText,
+                        onStepValueChange = { stepValueText = it }
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Category Selector
-                    HabitCategorySection(
-                        selectedCategory = category,
-                        categories = categories,
-                        onSelectCategory = { category = it }
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
+                    // Essential 3: Frequency
                     HabitFrequencySelector(
                         frequencyDays = frequencyDays,
                         onFrequencyChanged = { frequencyDays = it }
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    // Horário Fixo
+                    // Essential 4: Fixed Time
                     Text(
                         text = "Horário Fixo:",
                         fontSize = 12.sp,
@@ -878,103 +1152,150 @@ fun AddHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
-                    // Avisar com antecedência (máx 10 min):
-                    Text(
-                        text = "Avisar com antecedência (máx 10 min):",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = labelColor
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
-
+                    // Collapsible "Mais detalhes" / "Menos detalhes"
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showMoreDetails = !showMoreDetails }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .testTag("habit_more_details_toggle")
                     ) {
-                        listOf(0 to "No horário", 5 to "5 min", 10 to "10 min").forEach { (mins, lbl) ->
-                            val isSelected = reminderLeadMinutes == mins
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) greenContainer else cardBg,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) greenBorder else cardBorder
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { reminderLeadMinutes = mins }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    Text(
-                                        text = lbl,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) greenText else textColor
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    // Toque em Loop Contínuo
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Toque em Loop Contínuo",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textColor
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Toca som repetidamente até você dispensar",
-                                    fontSize = 11.sp,
-                                    color = subTextColor
-                                )
-                            }
-                            Switch(
-                                checked = loopAlarm,
-                                onCheckedChange = { loopAlarm = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = orangeCta
-                                )
-                            )
-                        }
-                    }
-
-                    if (reminderTime.isNotBlank() || loopAlarm) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        com.example.ui.components.AlarmHealthWarningBanner(
-                            requireFullScreenCheck = false
+                        Icon(
+                            imageVector = if (showMoreDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = orangeCta,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (showMoreDetails) "Menos detalhes" else "Mais detalhes",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = orangeCta
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    AnimatedVisibility(visible = showMoreDetails) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            HabitEmojiSection(
+                                selectedEmoji = selectedEmoji,
+                                onSelectEmoji = { selectedEmoji = it }
+                            )
 
-                    // Action buttons: Cancelar | Criar Hábito
+                            HabitCategorySection(
+                                selectedCategory = category,
+                                categories = categories,
+                                onSelectCategory = { category = it }
+                            )
+
+                            HabitJournalModeSection(
+                                selectedMode = autoJournalMode,
+                                onSelectMode = { autoJournalMode = it }
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Avisar com antecedência (máx 10 min):",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = labelColor
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(0 to "No horário", 5 to "5 min", 10 to "10 min").forEach { (mins, lbl) ->
+                                        val isSelected = reminderLeadMinutes == mins
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (isSelected) greenContainer else cardBg,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) greenBorder else cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { reminderLeadMinutes = mins }
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                Text(
+                                                    text = lbl,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) greenText else textColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HabitAudioSelectionRow(
+                                customSoundUri = customSoundUri,
+                                onSoundSelected = { customSoundUri = it },
+                                onClear = { customSoundUri = "" }
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Toque em Loop Contínuo",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Toca som repetidamente até você dispensar",
+                                            fontSize = 11.sp,
+                                            color = subTextColor
+                                        )
+                                    }
+                                    Switch(
+                                        checked = loopAlarm,
+                                        onCheckedChange = { loopAlarm = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = orangeCta
+                                        )
+                                    )
+                                }
+                            }
+
+                            if (reminderTime.isNotBlank() || loopAlarm) {
+                                com.example.ui.components.AlarmHealthWarningBanner(
+                                    requireFullScreenCheck = false
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1002,7 +1323,29 @@ fun AddHabitDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
-                                    onConfirm(title.trim(), category, selectedEmoji, reminderTime, reminderLeadMinutes, frequencyDays, customSoundUri, loopAlarm)
+                                    val resolvedTarget = when (selectedVariant) {
+                                        HabitVariant.NUMERIC -> (targetValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
+                                        HabitVariant.TIMED -> (targetValueText.toIntOrNull() ?: 25).coerceAtLeast(1)
+                                        else -> 1
+                                    }
+                                    val resolvedStep = if (selectedVariant == HabitVariant.NUMERIC) {
+                                        (stepValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
+                                    } else 1
+                                    onConfirm(
+                                        title.trim(),
+                                        category,
+                                        selectedEmoji,
+                                        reminderTime,
+                                        reminderLeadMinutes,
+                                        frequencyDays,
+                                        customSoundUri,
+                                        loopAlarm,
+                                        selectedVariant.id,
+                                        resolvedTarget,
+                                        if (selectedVariant == HabitVariant.NUMERIC) unitText.trim() else "",
+                                        resolvedStep,
+                                        autoJournalMode.id
+                                    )
                                 }
                             },
                             enabled = title.isNotBlank(),
@@ -1016,6 +1359,7 @@ fun AddHabitDialog(
                             modifier = Modifier
                                 .weight(1.25f)
                                 .height(48.dp)
+                                .testTag("save_habit_btn")
                         ) {
                             Text(
                                 text = "Criar Hábito",
@@ -1047,6 +1391,13 @@ fun EditHabitDialog(
     var customSoundUri by remember { mutableStateOf(habit.customSoundUri) }
     var loopAlarm by remember { mutableStateOf(habit.loopAlarm) }
 
+    var selectedVariant by remember { mutableStateOf(habit.resolvedVariant) }
+    var targetValueText by remember { mutableStateOf(habit.targetValue.coerceAtLeast(1).toString()) }
+    var unitText by remember { mutableStateOf(habit.unit) }
+    var stepValueText by remember { mutableStateOf(habit.stepValue.coerceAtLeast(1).toString()) }
+    var autoJournalMode by remember { mutableStateOf(habit.resolvedJournalMode) }
+    var showMoreDetails by remember { mutableStateOf(false) }
+
     fun openTimePicker() {
         val parts = reminderTime.split(":")
         val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
@@ -1074,7 +1425,7 @@ fun EditHabitDialog(
     val greenContainer = if (isDark) Color(0xFF1B3824) else Color(0xFFE8F7ED)
     val greenBorder = if (isDark) Color(0xFF4ADE80) else Color(0xFF48BB78)
     val greenText = if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
-    val orangeCta = Color(0xFFFF6A00)
+    val orangeCta = MaterialTheme.colorScheme.primary
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1111,7 +1462,7 @@ fun EditHabitDialog(
                             )
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -1145,7 +1496,7 @@ fun EditHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Surface(
                         shape = RoundedCornerShape(18.dp),
@@ -1172,29 +1523,34 @@ fun EditHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
-                    HabitEmojiSection(
-                        selectedEmoji = selectedEmoji,
-                        onSelectEmoji = { selectedEmoji = it }
+                    HabitVariantSelectorSection(
+                        selectedVariant = selectedVariant,
+                        onSelectVariant = { next ->
+                            selectedVariant = next
+                            if (next == HabitVariant.TIMED && targetValueText.toIntOrNull()?.let { it > 180 } != false) {
+                                targetValueText = "25"
+                            } else if (next == HabitVariant.NUMERIC && targetValueText == "1") {
+                                targetValueText = "2000"
+                            }
+                        },
+                        targetValueText = targetValueText,
+                        onTargetValueChange = { targetValueText = it },
+                        unitText = unitText,
+                        onUnitChange = { unitText = it },
+                        stepValueText = stepValueText,
+                        onStepValueChange = { stepValueText = it }
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    HabitCategorySection(
-                        selectedCategory = category,
-                        categories = categories,
-                        onSelectCategory = { category = it }
-                    )
-
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     HabitFrequencySelector(
                         frequencyDays = frequencyDays,
                         onFrequencyChanged = { frequencyDays = it }
                     )
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Text(
                         text = "Horário Fixo:",
@@ -1242,99 +1598,148 @@ fun EditHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Text(
-                        text = "Avisar com antecedência (máx 10 min):",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = labelColor
-                    )
-
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { showMoreDetails = !showMoreDetails }
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
+                            .testTag("habit_edit_more_details_toggle")
                     ) {
-                        listOf(0 to "No horário", 5 to "5 min", 10 to "10 min").forEach { (mins, lbl) ->
-                            val isSelected = reminderLeadMinutes == mins
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) greenContainer else cardBg,
-                                border = BorderStroke(
-                                    width = if (isSelected) 1.5.dp else 1.dp,
-                                    color = if (isSelected) greenBorder else cardBorder
-                                ),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { reminderLeadMinutes = mins }
-                            ) {
-                                Box(
-                                    contentAlignment = Alignment.Center,
-                                    modifier = Modifier.fillMaxSize()
-                                ) {
-                                    Text(
-                                        text = lbl,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) greenText else textColor
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(modifier = Modifier.height(16.dp))
-
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = cardBg,
-                        border = BorderStroke(1.dp, cardBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Toque em Loop Contínuo",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = textColor
-                                )
-                                Spacer(modifier = Modifier.height(2.dp))
-                                Text(
-                                    text = "Toca som repetidamente até você dispensar",
-                                    fontSize = 11.sp,
-                                    color = subTextColor
-                                )
-                            }
-                            Switch(
-                                checked = loopAlarm,
-                                onCheckedChange = { loopAlarm = it },
-                                colors = SwitchDefaults.colors(
-                                    checkedThumbColor = Color.White,
-                                    checkedTrackColor = orangeCta
-                                )
-                            )
-                        }
-                    }
-
-                    if (reminderTime.isNotBlank() || loopAlarm) {
-                        Spacer(modifier = Modifier.height(10.dp))
-                        com.example.ui.components.AlarmHealthWarningBanner(
-                            requireFullScreenCheck = false
+                        Icon(
+                            imageVector = if (showMoreDetails) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                            contentDescription = null,
+                            tint = orangeCta,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = if (showMoreDetails) "Menos detalhes" else "Mais detalhes",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = orangeCta
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(20.dp))
+                    AnimatedVisibility(visible = showMoreDetails) {
+                        Column(
+                            modifier = Modifier.padding(top = 8.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp)
+                        ) {
+                            HabitEmojiSection(
+                                selectedEmoji = selectedEmoji,
+                                onSelectEmoji = { selectedEmoji = it }
+                            )
+
+                            HabitCategorySection(
+                                selectedCategory = category,
+                                categories = categories,
+                                onSelectCategory = { category = it }
+                            )
+
+                            HabitJournalModeSection(
+                                selectedMode = autoJournalMode,
+                                onSelectMode = { autoJournalMode = it }
+                            )
+
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Avisar com antecedência (máx 10 min):",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = labelColor
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    listOf(0 to "No horário", 5 to "5 min", 10 to "10 min").forEach { (mins, lbl) ->
+                                        val isSelected = reminderLeadMinutes == mins
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = if (isSelected) greenContainer else cardBg,
+                                            border = BorderStroke(
+                                                width = if (isSelected) 1.5.dp else 1.dp,
+                                                color = if (isSelected) greenBorder else cardBorder
+                                            ),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(42.dp)
+                                                .clip(RoundedCornerShape(14.dp))
+                                                .clickable { reminderLeadMinutes = mins }
+                                        ) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier.fillMaxSize()
+                                            ) {
+                                                Text(
+                                                    text = lbl,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = if (isSelected) greenText else textColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            HabitAudioSelectionRow(
+                                customSoundUri = customSoundUri,
+                                onSoundSelected = { customSoundUri = it },
+                                onClear = { customSoundUri = "" }
+                            )
+
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Toque em Loop Contínuo",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Toca som repetidamente até você dispensar",
+                                            fontSize = 11.sp,
+                                            color = subTextColor
+                                        )
+                                    }
+                                    Switch(
+                                        checked = loopAlarm,
+                                        onCheckedChange = { loopAlarm = it },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = orangeCta
+                                        )
+                                    )
+                                }
+                            }
+
+                            if (reminderTime.isNotBlank() || loopAlarm) {
+                                com.example.ui.components.AlarmHealthWarningBanner(
+                                    requireFullScreenCheck = false
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(18.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -1363,6 +1768,14 @@ fun EditHabitDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
+                                    val resolvedTarget = when (selectedVariant) {
+                                        HabitVariant.NUMERIC -> (targetValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
+                                        HabitVariant.TIMED -> (targetValueText.toIntOrNull() ?: 25).coerceAtLeast(1)
+                                        else -> 1
+                                    }
+                                    val resolvedStep = if (selectedVariant == HabitVariant.NUMERIC) {
+                                        (stepValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
+                                    } else 1
                                     onConfirm(
                                         habit.copy(
                                             title = title.trim(),
@@ -1372,7 +1785,12 @@ fun EditHabitDialog(
                                             reminderLeadMinutes = reminderLeadMinutes,
                                             frequencyDays = frequencyDays,
                                             customSoundUri = customSoundUri,
-                                            loopAlarm = loopAlarm
+                                            loopAlarm = loopAlarm,
+                                            habitVariant = selectedVariant.id,
+                                            targetValue = resolvedTarget,
+                                            unit = if (selectedVariant == HabitVariant.NUMERIC) unitText.trim() else "",
+                                            stepValue = resolvedStep,
+                                            autoJournalMode = autoJournalMode.id
                                         )
                                     )
                                 }

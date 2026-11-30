@@ -25,7 +25,10 @@ class CitraRepository(
     val achievementDao = database.achievementDao()
     val noteVersionDao = database.noteVersionDao()
     val financeDao = database.financeDao()
+    val habitLogDao = database.habitLogDao()
     val preferencesManager = PreferencesManager(context)
+
+    val allHabitLogs: Flow<List<HabitLog>> = habitLogDao.getAllLogs()
 
     // Categories
     val allCategories: Flow<List<Category>> = categoryDao.getAllCategories()
@@ -46,13 +49,19 @@ class CitraRepository(
 
     suspend fun insertTask(task: Task): Long {
         val id = taskDao.insertTask(task)
+        val inserted = task.copy(id = id)
+        val synced = com.example.calendar.CalendarContractSyncEngine.upsertTaskEvent(context, inserted, preferencesManager)
+        if (synced != inserted) {
+            taskDao.updateTask(synced)
+        }
         NextAlarmScheduler.scheduleNextAlarm(context)
         return id
     }
 
     suspend fun updateTask(task: Task) {
-        taskDao.updateTask(task)
-        if (task.isCompleted) {
+        val synced = com.example.calendar.CalendarContractSyncEngine.upsertTaskEvent(context, task, preferencesManager)
+        taskDao.updateTask(synced)
+        if (synced.isCompleted) {
             checkTaskAchievements()
         }
         NextAlarmScheduler.scheduleNextAlarm(context)
@@ -61,7 +70,9 @@ class CitraRepository(
     suspend fun toggleTaskCompleted(task: Task): Boolean {
         val updated = !task.isCompleted
         val completedAt = if (updated) System.currentTimeMillis() else null
-        taskDao.updateTask(task.copy(isCompleted = updated, completedAt = completedAt))
+        val candidate = task.copy(isCompleted = updated, completedAt = completedAt)
+        val synced = com.example.calendar.CalendarContractSyncEngine.upsertTaskEvent(context, candidate, preferencesManager)
+        taskDao.updateTask(synced)
         if (updated) {
             checkTaskAchievements()
         }
@@ -70,6 +81,9 @@ class CitraRepository(
     }
 
     suspend fun deleteTask(task: Task) {
+        if (task.calendarEventId != null) {
+            com.example.calendar.CalendarContractSyncEngine.deleteTaskEvent(context, task.calendarEventId)
+        }
         taskDao.deleteTask(task)
         NextAlarmScheduler.scheduleNextAlarm(context)
     }
@@ -90,51 +104,90 @@ class CitraRepository(
 
     suspend fun deleteHabit(habit: Habit) {
         habitDao.deleteHabit(habit)
+        habitLogDao.deleteLogsForHabit(habit.id)
         NextAlarmScheduler.scheduleNextAlarm(context)
     }
 
-    suspend fun toggleHabitTodayWithConsecutiveDays(habit: Habit): Pair<Boolean, Int> {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
+    suspend fun toggleHabitTodayWithConsecutiveDays(
+        habit: Habit,
+        targetDateStr: String? = null
+    ): Pair<Boolean, Int> {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
         val todayCal = Calendar.getInstance()
-        val todayStr = sdf.format(todayCal.time)
-        val yesterdayCal = (todayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
-        val yesterdayStr = sdf.format(yesterdayCal.time)
+        val resolvedDateStr = targetDateStr?.takeIf { it.isNotBlank() } ?: sdf.format(todayCal.time)
+        val targetCal = (todayCal.clone() as Calendar).apply {
+            if (targetDateStr != null) {
+                try {
+                    time = sdf.parse(resolvedDateStr) ?: time
+                } catch (_: Exception) {}
+            }
+        }
+        val prevCal = (targetCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+        val prevStr = sdf.format(prevCal.time)
 
         val completedDates = habit.completedDatesCsv.split(",")
             .map { it.trim() }
             .filter { it.isNotBlank() }
             .toMutableSet()
-        val isAlreadyDone = completedDates.contains(todayStr)
+        val isAlreadyDone = completedDates.contains(resolvedDateStr)
 
         return if (isAlreadyDone) {
-            completedDates.remove(todayStr)
-            val computed = calculateConsecutiveDaysEndingAt(completedDates, yesterdayCal, sdf)
+            completedDates.remove(resolvedDateStr)
+            val computed = calculateConsecutiveDaysEndingAt(completedDates, prevCal, sdf)
             val newConsecutive = if (computed > 0) computed else (habit.currentStreak - 1).coerceAtLeast(0)
-            habitDao.updateHabit(
-                habit.copy(
-                    currentStreak = newConsecutive,
-                    completedDatesCsv = completedDates.joinToString(",")
-                )
+            val updatedHabit = habit.copy(
+                currentStreak = newConsecutive,
+                completedDatesCsv = completedDates.joinToString(",")
             )
+            habitDao.updateHabit(updatedHabit)
+            val existingLog = habitLogDao.getLog(habit.id, resolvedDateStr)
+            val log = (existingLog ?: HabitLog(habitId = habit.id, dateStr = resolvedDateStr)).copy(
+                progressValue = 0,
+                status = HabitLog.STATUS_PENDING,
+                updatedAt = System.currentTimeMillis()
+            )
+            habitLogDao.upsertLog(log)
+            if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
+                com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
+                    database = database,
+                    context = context,
+                    habit = updatedHabit,
+                    log = log
+                )
+            }
             Pair(false, newConsecutive)
         } else {
-            completedDates.add(todayStr)
-            val computed = calculateConsecutiveDaysEndingAt(completedDates, todayCal, sdf)
-            val legacyConsecutive = if (habit.lastCompletedDate == yesterdayStr && habit.currentStreak > 0) {
+            completedDates.add(resolvedDateStr)
+            val computed = calculateConsecutiveDaysEndingAt(completedDates, targetCal, sdf)
+            val legacyConsecutive = if (habit.lastCompletedDate == prevStr && habit.currentStreak > 0) {
                 habit.currentStreak + 1
             } else {
                 1
             }
             val newConsecutive = maxOf(computed, legacyConsecutive)
             val newBest = maxOf(newConsecutive, habit.bestStreak)
-            habitDao.updateHabit(
-                habit.copy(
-                    currentStreak = newConsecutive,
-                    bestStreak = newBest,
-                    lastCompletedDate = todayStr,
-                    completedDatesCsv = completedDates.joinToString(",")
-                )
+            val updatedHabit = habit.copy(
+                currentStreak = newConsecutive,
+                bestStreak = newBest,
+                lastCompletedDate = resolvedDateStr,
+                completedDatesCsv = completedDates.joinToString(",")
             )
+            habitDao.updateHabit(updatedHabit)
+            val existingLog = habitLogDao.getLog(habit.id, resolvedDateStr)
+            val log = (existingLog ?: HabitLog(habitId = habit.id, dateStr = resolvedDateStr)).copy(
+                progressValue = habit.targetValue.coerceAtLeast(1),
+                status = HabitLog.STATUS_COMPLETED,
+                updatedAt = System.currentTimeMillis()
+            )
+            habitLogDao.upsertLog(log)
+            if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
+                com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
+                    database = database,
+                    context = context,
+                    habit = updatedHabit,
+                    log = log
+                )
+            }
             checkHabitAchievements(newConsecutive)
             Pair(true, newConsecutive)
         }
@@ -142,6 +195,179 @@ class CitraRepository(
 
     suspend fun toggleHabitToday(habit: Habit): Boolean {
         return toggleHabitTodayWithConsecutiveDays(habit).first
+    }
+
+    suspend fun incrementNumericHabit(
+        habit: Habit,
+        delta: Int,
+        dateStr: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    ): Pair<HabitLog, Boolean> {
+        val existingLog = habitLogDao.getLog(habit.id, dateStr) ?: HabitLog(habitId = habit.id, dateStr = dateStr)
+        val safeTarget = habit.targetValue.coerceAtLeast(1)
+        val nextVal = (existingLog.progressValue + delta).coerceAtLeast(0)
+        val isNowDone = nextVal >= safeTarget
+        val newStatus = if (isNowDone) HabitLog.STATUS_COMPLETED else HabitLog.STATUS_PENDING
+        val newLog = existingLog.copy(
+            progressValue = nextVal,
+            status = newStatus,
+            updatedAt = System.currentTimeMillis()
+        )
+        habitLogDao.upsertLog(newLog)
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val targetCal = Calendar.getInstance().apply {
+            try {
+                time = sdf.parse(dateStr) ?: time
+            } catch (_: Exception) {}
+        }
+        val completedDates = habit.completedDatesCsv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        val wasDone = completedDates.contains(dateStr)
+
+        var updatedHabit = habit
+        if (isNowDone && !wasDone) {
+            completedDates.add(dateStr)
+            val streak = maxOf(1, calculateConsecutiveDaysEndingAt(completedDates, targetCal, sdf))
+            updatedHabit = habit.copy(
+                currentStreak = streak,
+                bestStreak = maxOf(streak, habit.bestStreak),
+                lastCompletedDate = dateStr,
+                completedDatesCsv = completedDates.joinToString(",")
+            )
+            habitDao.updateHabit(updatedHabit)
+            checkHabitAchievements(streak)
+        } else if (!isNowDone && wasDone) {
+            completedDates.remove(dateStr)
+            val prevCal = (targetCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -1) }
+            val streak = calculateConsecutiveDaysEndingAt(completedDates, prevCal, sdf)
+            updatedHabit = habit.copy(
+                currentStreak = streak,
+                completedDatesCsv = completedDates.joinToString(",")
+            )
+            habitDao.updateHabit(updatedHabit)
+        }
+
+        if (updatedHabit.resolvedJournalMode != HabitJournalMode.NONE) {
+            com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
+                database = database,
+                context = context,
+                habit = updatedHabit,
+                log = newLog
+            )
+        }
+        return Pair(newLog, isNowDone)
+    }
+
+    suspend fun recordTimedHabitMinutes(
+        habit: Habit,
+        addedMinutes: Int,
+        dateStr: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    ): Pair<HabitLog, Boolean> {
+        val safeAdded = addedMinutes.coerceAtLeast(1)
+        val existingLog = habitLogDao.getLog(habit.id, dateStr) ?: HabitLog(habitId = habit.id, dateStr = dateStr)
+        val newFocused = (existingLog.focusedMinutes + safeAdded).coerceAtLeast(0)
+        val safeTarget = habit.targetValue.coerceAtLeast(1)
+        val isNowDone = newFocused >= safeTarget
+        val newStatus = if (isNowDone) HabitLog.STATUS_COMPLETED else HabitLog.STATUS_PENDING
+        val newLog = existingLog.copy(
+            focusedMinutes = newFocused,
+            progressValue = newFocused,
+            status = newStatus,
+            updatedAt = System.currentTimeMillis()
+        )
+        habitLogDao.upsertLog(newLog)
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val targetCal = Calendar.getInstance().apply {
+            try {
+                time = sdf.parse(dateStr) ?: time
+            } catch (_: Exception) {}
+        }
+        val completedDates = habit.completedDatesCsv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        var updatedHabit = habit
+        if (isNowDone && !completedDates.contains(dateStr)) {
+            completedDates.add(dateStr)
+            val streak = maxOf(1, calculateConsecutiveDaysEndingAt(completedDates, targetCal, sdf))
+            updatedHabit = habit.copy(
+                currentStreak = streak,
+                bestStreak = maxOf(streak, habit.bestStreak),
+                lastCompletedDate = dateStr,
+                completedDatesCsv = completedDates.joinToString(",")
+            )
+            habitDao.updateHabit(updatedHabit)
+            checkHabitAchievements(streak)
+        }
+
+        if (updatedHabit.resolvedJournalMode != HabitJournalMode.NONE) {
+            com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
+                database = database,
+                context = context,
+                habit = updatedHabit,
+                log = newLog
+            )
+        }
+        return Pair(newLog, isNowDone)
+    }
+
+    suspend fun recordAvoidHabitStatus(
+        habit: Habit,
+        dateStr: String = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()),
+        isRelapse: Boolean
+    ): Pair<HabitLog, Habit> {
+        val status = if (isRelapse) HabitLog.STATUS_RELAPSED else HabitLog.STATUS_CLEAN
+        val existingLog = habitLogDao.getLog(habit.id, dateStr) ?: HabitLog(habitId = habit.id, dateStr = dateStr)
+        val newLog = existingLog.copy(
+            progressValue = if (isRelapse) 0 else 1,
+            status = status,
+            updatedAt = System.currentTimeMillis()
+        )
+        habitLogDao.upsertLog(newLog)
+
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val targetCal = Calendar.getInstance().apply {
+            try {
+                time = sdf.parse(dateStr) ?: time
+            } catch (_: Exception) {}
+        }
+        val completedDates = habit.completedDatesCsv.split(",")
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+
+        val updatedHabit = if (isRelapse) {
+            completedDates.remove(dateStr)
+            habit.copy(
+                currentStreak = 0,
+                completedDatesCsv = completedDates.joinToString(",")
+            )
+        } else {
+            completedDates.add(dateStr)
+            val streak = maxOf(1, calculateConsecutiveDaysEndingAt(completedDates, targetCal, sdf))
+            val best = maxOf(streak, habit.bestStreak)
+            checkHabitAchievements(streak)
+            habit.copy(
+                currentStreak = streak,
+                bestStreak = best,
+                lastCompletedDate = dateStr,
+                completedDatesCsv = completedDates.joinToString(",")
+            )
+        }
+        habitDao.updateHabit(updatedHabit)
+
+        if (updatedHabit.resolvedJournalMode != HabitJournalMode.NONE) {
+            com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
+                database = database,
+                context = context,
+                habit = updatedHabit,
+                log = newLog
+            )
+        }
+        return Pair(newLog, updatedHabit)
     }
 
     private fun calculateConsecutiveDaysEndingAt(
@@ -405,11 +631,18 @@ class CitraRepository(
     }
 
     suspend fun deleteAllTasks() {
+        val current = taskDao.getAllTasksSync()
+        current.forEach { t ->
+            if (t.calendarEventId != null) {
+                com.example.calendar.CalendarContractSyncEngine.deleteTaskEvent(context, t.calendarEventId)
+            }
+        }
         taskDao.deleteAllTasks()
     }
 
     suspend fun deleteAllHabits() {
         habitDao.deleteAllHabits()
+        habitLogDao.deleteAllLogs()
     }
 
     suspend fun deleteAllNotes() {
@@ -417,8 +650,9 @@ class CitraRepository(
     }
 
     suspend fun resetAllData() {
-        taskDao.deleteAllTasks()
+        deleteAllTasks()
         habitDao.deleteAllHabits()
+        habitLogDao.deleteAllLogs()
         noteDao.deleteAllNotes()
         focusSessionDao.deleteAllSessions()
         withContext(Dispatchers.IO) {
@@ -488,10 +722,12 @@ class CitraRepository(
         financeNoteLinks: List<FinanceNoteLink> = emptyList(),
         noteVersions: List<NoteVersion> = emptyList(),
         financeExchangeRates: List<FinanceExchangeRate> = emptyList(),
-        financeLinkExecutions: List<FinanceLinkExecution> = emptyList()
+        financeLinkExecutions: List<FinanceLinkExecution> = emptyList(),
+        habitLogs: List<HabitLog> = emptyList()
     ) {
         if (tasks.isNotEmpty()) taskDao.insertTasks(tasks)
         if (habits.isNotEmpty()) habitDao.insertHabits(habits)
+        if (habitLogs.isNotEmpty()) habitLogDao.upsertLogs(habitLogs)
         if (sessions.isNotEmpty()) {
             val existingSessions = focusSessionDao.getAllSessionsSync()
             val existingTimestamps = existingSessions.map { it.timestamp }.toSet()

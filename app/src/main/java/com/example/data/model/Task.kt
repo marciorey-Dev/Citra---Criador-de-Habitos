@@ -34,6 +34,10 @@ data class Task(
     val loopAlarm: Boolean = false,
     val isDisruptive: Boolean = false,
     val isWontDo: Boolean = false,
+    val syncToCalendar: Boolean = true,
+    val calendarEventId: Long? = null,
+    val lastCalendarSyncAt: Long? = null,
+    val sourceExternalEventKey: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

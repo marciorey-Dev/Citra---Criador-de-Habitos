@@ -49,12 +49,13 @@ object AutoDeviceStorageManager {
         notes: List<Note>,
         focusSessions: List<FocusSession>,
         categories: List<Category>,
-        achievements: List<Achievement>
+        achievements: List<Achievement>,
+        habitLogs: List<HabitLog> = emptyList()
     ) = withContext(Dispatchers.IO) {
         try {
             val root = JSONObject()
-            root.put("version", 2)
-            root.put("appVersion", "0.5.0")
+            root.put("version", 3)
+            root.put("appVersion", "0.6.0")
             root.put("timestamp", System.currentTimeMillis())
 
             // Tasks
@@ -73,6 +74,10 @@ object AutoDeviceStorageManager {
                     put("focusMinutesCompleted", t.focusMinutesCompleted)
                     put("isDisruptive", t.isDisruptive)
                     put("isWontDo", t.isWontDo)
+                    put("syncToCalendar", t.syncToCalendar)
+                    put("calendarEventId", t.calendarEventId ?: JSONObject.NULL)
+                    put("lastCalendarSyncAt", t.lastCalendarSyncAt ?: JSONObject.NULL)
+                    put("sourceExternalEventKey", t.sourceExternalEventKey ?: JSONObject.NULL)
                     put("createdAt", t.createdAt)
                 })
             }
@@ -93,10 +98,31 @@ object AutoDeviceStorageManager {
                     put("lastCompletedDate", h.lastCompletedDate)
                     put("completedDatesCsv", h.completedDatesCsv)
                     put("reminderLeadMinutes", h.reminderLeadMinutes)
+                    put("habitVariant", h.habitVariant)
+                    put("targetValue", h.targetValue)
+                    put("unit", h.unit)
+                    put("stepValue", h.stepValue)
+                    put("autoJournalMode", h.autoJournalMode)
+                    put("linkedJournalNoteUuid", h.linkedJournalNoteUuid ?: JSONObject.NULL)
                     put("createdAt", h.createdAt)
                 })
             }
             root.put("habits", habitsArr)
+
+            // Habit Logs
+            val habitLogsArr = JSONArray()
+            habitLogs.forEach { hl ->
+                habitLogsArr.put(JSONObject().apply {
+                    put("habitId", hl.habitId)
+                    put("dateStr", hl.dateStr)
+                    put("progressValue", hl.progressValue)
+                    put("focusedMinutes", hl.focusedMinutes)
+                    put("status", hl.status)
+                    put("dailyNoteSnippet", hl.dailyNoteSnippet)
+                    put("updatedAt", hl.updatedAt)
+                })
+            }
+            root.put("habitLogs", habitLogsArr)
 
             // Notes (full notes including pins, background image, blur, brightness, uuid, and 3MB media attachments)
             val notesArr = JSONArray()
@@ -208,6 +234,10 @@ object AutoDeviceStorageManager {
                         focusMinutesCompleted = o.optInt("focusMinutesCompleted", 0),
                         isDisruptive = o.optBoolean("isDisruptive", false),
                         isWontDo = o.optBoolean("isWontDo", false),
+                        syncToCalendar = o.optBoolean("syncToCalendar", true),
+                        calendarEventId = if (o.isNull("calendarEventId")) null else o.optLong("calendarEventId"),
+                        lastCalendarSyncAt = if (o.isNull("lastCalendarSyncAt")) null else o.optLong("lastCalendarSyncAt"),
+                        sourceExternalEventKey = if (o.isNull("sourceExternalEventKey")) null else o.optString("sourceExternalEventKey").takeIf { it.isNotBlank() },
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     ))
                 }
@@ -232,10 +262,41 @@ object AutoDeviceStorageManager {
                         lastCompletedDate = if (o.isNull("lastCompletedDate")) "" else o.optString("lastCompletedDate", ""),
                         completedDatesCsv = o.optString("completedDatesCsv", ""),
                         reminderLeadMinutes = o.optInt("reminderLeadMinutes", 10),
+                        habitVariant = o.optString("habitVariant", HabitVariant.CHECK.id),
+                        targetValue = o.optInt("targetValue", 1).coerceAtLeast(1),
+                        unit = o.optString("unit", ""),
+                        stepValue = o.optInt("stepValue", 1).coerceAtLeast(1),
+                        autoJournalMode = o.optString("autoJournalMode", HabitJournalMode.NONE.id),
+                        linkedJournalNoteUuid = if (o.isNull("linkedJournalNoteUuid")) null else o.optString("linkedJournalNoteUuid").takeIf { it.isNotBlank() },
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     ))
                 }
                 if (habits.isNotEmpty()) database.habitDao().insertHabits(habits)
+            }
+
+            // Restore Habit Logs
+            if (root.has("habitLogs")) {
+                val logsArr = root.getJSONArray("habitLogs")
+                val logs = mutableListOf<HabitLog>()
+                for (i in 0 until logsArr.length()) {
+                    val o = logsArr.getJSONObject(i)
+                    val hId = o.optLong("habitId", 0L)
+                    val dateStr = o.optString("dateStr", "")
+                    if (hId > 0L && dateStr.isNotBlank()) {
+                        logs.add(
+                            HabitLog(
+                                habitId = hId,
+                                dateStr = dateStr,
+                                progressValue = o.optInt("progressValue", 0),
+                                focusedMinutes = o.optInt("focusedMinutes", 0),
+                                status = o.optString("status", HabitLog.STATUS_PENDING),
+                                dailyNoteSnippet = o.optString("dailyNoteSnippet", ""),
+                                updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
+                            )
+                        )
+                    }
+                }
+                if (logs.isNotEmpty()) database.habitLogDao().upsertLogs(logs)
             }
 
             // Restore Notes with UUID upsert and silent 3MB media restoration

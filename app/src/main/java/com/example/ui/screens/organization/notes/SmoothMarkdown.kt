@@ -199,8 +199,11 @@ object SmoothMarkdownConverter {
                     continue
                 }
 
-                // Ignore/hide finance markers so they do not pollute the UI
-                trimmed.startsWith("<!-- citra:fin:") || trimmed.startsWith("<!--citra:fin:") -> {
+                // Ignore/hide finance & habit-journal markers so they do not pollute the UI
+                trimmed.startsWith("<!-- citra:fin:") ||
+                    trimmed.startsWith("<!--citra:fin:") ||
+                    trimmed.startsWith("<!-- citra:habit-journal:") ||
+                    trimmed.startsWith("<!--citra:habit-journal:") -> {
                     i++
                     continue
                 }

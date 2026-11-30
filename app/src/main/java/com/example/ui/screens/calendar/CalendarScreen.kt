@@ -1,12 +1,17 @@
 package com.example.ui.screens.calendar
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,12 +29,16 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.ExternalCalendarEvent
 import com.example.data.model.Habit
+import com.example.data.model.HabitLog
+import com.example.data.model.HabitVariant
 import com.example.data.model.Note
 import com.example.data.model.Task
 import com.example.data.model.TaskPriority
 import com.example.data.model.isScheduledForDate
 import com.example.data.model.getFrequencyLabel
+import com.example.data.model.resolvedVariant
 import com.example.ui.MainViewModel
 import com.example.ui.screens.organization.QuickAddTaskDialog
 import com.example.ui.screens.organization.notes.FullScreenNoteEditor
@@ -38,26 +47,43 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 private sealed class CalendarTimelineEntry(val sortTime: String) {
-    class HabitEntry(val habit: Habit, val isCompletedOnDay: Boolean, time: String) : CalendarTimelineEntry(time)
+    class HabitEntry(val habit: Habit, val isCompletedOnDay: Boolean, val todayLog: HabitLog?, time: String) : CalendarTimelineEntry(time)
     class TaskEntry(val task: Task, time: String) : CalendarTimelineEntry(time)
     class NoteEntry(val note: Note, time: String) : CalendarTimelineEntry(time)
+    class ExternalEventEntry(val event: ExternalCalendarEvent, time: String) : CalendarTimelineEntry(time)
 }
 
 @Composable
 fun CalendarScreen(
     viewModel: MainViewModel,
-    onStartPomodoroForTask: (Task) -> Unit
+    onStartPomodoroForTask: (Task) -> Unit,
+    onStartPomodoroForHabit: (Habit) -> Unit = {}
 ) {
     val tasks by viewModel.tasks.collectAsState()
     val habits by viewModel.habits.collectAsState()
+    val habitLogs by viewModel.habitLogs.collectAsState()
     val notes by viewModel.notes.collectAsState()
     val categories by viewModel.categories.collectAsState()
     val selectedDateStr by viewModel.selectedCalendarDate.collectAsState()
+
+    val hasCalendarPermission by viewModel.hasCalendarPermission.collectAsState()
+    val showExternalEventsSetting by viewModel.showExternalEventsInCalendar.collectAsState()
+    val externalCalendarEvents by viewModel.externalCalendarEvents.collectAsState()
+    val isCalendarSyncing by viewModel.isCalendarSyncing.collectAsState()
+
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.READ_CALENDAR] == true &&
+            perms[Manifest.permission.WRITE_CALENDAR] == true
+        viewModel.onCalendarPermissionsResult(granted)
+    }
 
     var showAddTaskDialog by remember { mutableStateOf(false) }
     var showAddMenuDialog by remember { mutableStateOf(false) }
     var activeNoteForEditor by remember { mutableStateOf<Note?>(null) }
     var isCreatingNoteForCalendar by remember { mutableStateOf(false) }
+    var selectedExternalEvent by remember { mutableStateOf<ExternalCalendarEvent?>(null) }
 
     // Retractable calendar mode: false = Semanal (retraído), true = Mensal (expandido)
     var isMonthExpanded by remember { mutableStateOf(false) }
@@ -134,8 +160,9 @@ fun CalendarScreen(
     var showNotesInCalendar by remember { mutableStateOf(true) }
     var showHabitsInCalendar by remember { mutableStateOf(true) }
     var showTasksInCalendar by remember { mutableStateOf(true) }
+    var showExternalEventsFilter by remember { mutableStateOf(true) }
 
-    // Filter tasks, habits, and notes for the selected date
+    // Filter tasks, habits, notes, and external calendar events for the selected date
     val tasksForDay = remember(tasks, selectedDateStr, showTasksInCalendar) {
         if (!showTasksInCalendar) emptyList()
         else tasks.filter { task ->
@@ -160,19 +187,41 @@ fun CalendarScreen(
         }
     }
 
+    val logsForDayByHabitId = remember(habitLogs, selectedDateStr) {
+        habitLogs.filter { it.dateStr == selectedDateStr }.associateBy { it.habitId }
+    }
+
     val notesForDay = remember(notes, selectedDateStr, showNotesInCalendar) {
         if (!showNotesInCalendar) emptyList()
         else notes.filter { it.associatedDate == selectedDateStr }
     }
 
+    val externalEventsForDay = remember(
+        externalCalendarEvents,
+        selectedDateStr,
+        hasCalendarPermission,
+        showExternalEventsSetting,
+        showExternalEventsFilter
+    ) {
+        if (!hasCalendarPermission || !showExternalEventsSetting || !showExternalEventsFilter) emptyList()
+        else externalCalendarEvents.filter { it.dateStr == selectedDateStr }
+    }
+
     // Build chronological "Fluxo do Dia" entries
-    val timelineEntries = remember(tasksForDay, habitsForDay, notesForDay, selectedDateStr) {
+    val timelineEntries = remember(
+        tasksForDay,
+        habitsForDay,
+        logsForDayByHabitId,
+        notesForDay,
+        externalEventsForDay,
+        selectedDateStr
+    ) {
         val list = mutableListOf<CalendarTimelineEntry>()
 
         habitsForDay.forEach { habit ->
             val isDone = habit.completedDatesCsv.split(",").any { it.trim() == selectedDateStr }
             val timeStr = habit.reminderTime.ifBlank { "08:00" }
-            list.add(CalendarTimelineEntry.HabitEntry(habit, isDone, timeStr))
+            list.add(CalendarTimelineEntry.HabitEntry(habit, isDone, logsForDayByHabitId[habit.id], timeStr))
         }
 
         tasksForDay.forEach { task ->
@@ -187,6 +236,11 @@ fun CalendarScreen(
             list.add(CalendarTimelineEntry.TaskEntry(task, timeStr))
         }
 
+        externalEventsForDay.forEach { event ->
+            val sortTime = if (event.allDay) "00:00" else event.startTimeStr
+            list.add(CalendarTimelineEntry.ExternalEventEntry(event, sortTime))
+        }
+
         notesForDay.forEach { note ->
             val timeStr = timeFormat.format(Date(note.updatedAt))
             list.add(CalendarTimelineEntry.NoteEntry(note, timeStr))
@@ -195,13 +249,17 @@ fun CalendarScreen(
         list.sortedBy { it.sortTime }
     }
 
-    val totalItems = timelineEntries.size
-    val completedItems = remember(timelineEntries) {
-        timelineEntries.count { entry ->
+    val actionableEntries = remember(timelineEntries) {
+        timelineEntries.filter { it !is CalendarTimelineEntry.ExternalEventEntry }
+    }
+    val totalItems = actionableEntries.size
+    val completedItems = remember(actionableEntries) {
+        actionableEntries.count { entry ->
             when (entry) {
                 is CalendarTimelineEntry.HabitEntry -> entry.isCompletedOnDay
                 is CalendarTimelineEntry.TaskEntry -> entry.task.isCompleted
                 is CalendarTimelineEntry.NoteEntry -> true
+                is CalendarTimelineEntry.ExternalEventEntry -> false
             }
         }
     }
@@ -533,6 +591,9 @@ fun CalendarScreen(
                                             val hasNotes = notes.any { n ->
                                                 n.associatedDate == dateStr
                                             }
+                                            val hasExternal = hasCalendarPermission &&
+                                                showExternalEventsSetting &&
+                                                externalCalendarEvents.any { it.dateStr == dateStr }
 
                                             Box(
                                                 modifier = Modifier
@@ -610,6 +671,16 @@ fun CalendarScreen(
                                                                     )
                                                             )
                                                         }
+                                                        if (hasExternal && showExternalEventsFilter) {
+                                                            Box(
+                                                                modifier = Modifier
+                                                                    .size(5.dp)
+                                                                    .background(
+                                                                        if (isSelected) MaterialTheme.colorScheme.inversePrimary else MaterialTheme.colorScheme.outline,
+                                                                        CircleShape
+                                                                    )
+                                                            )
+                                                        }
                                                     }
                                                 }
                                             }
@@ -630,12 +701,15 @@ fun CalendarScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                                    .padding(horizontal = 10.dp, vertical = 6.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     LegendDotItem(
@@ -656,13 +730,153 @@ fun CalendarScreen(
                                         enabled = showTasksInCalendar,
                                         onClick = { showTasksInCalendar = !showTasksInCalendar }
                                     )
+                                    if (hasCalendarPermission && showExternalEventsSetting) {
+                                        LegendDotItem(
+                                            color = MaterialTheme.colorScheme.outline,
+                                            label = "Agenda",
+                                            enabled = showExternalEventsFilter,
+                                            onClick = { showExternalEventsFilter = !showExternalEventsFilter }
+                                        )
+                                    }
                                 }
+
+                                Spacer(modifier = Modifier.width(6.dp))
 
                                 Text(
                                     text = if (isMonthExpanded) "Mensal" else "Semanal",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.clickable { isMonthExpanded = !isMonthExpanded }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2.5 Barra de Integração Google Agenda
+            item {
+                if (!hasCalendarPermission) {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                calendarPermissionLauncher.launch(
+                                    arrayOf(
+                                        Manifest.permission.READ_CALENDAR,
+                                        Manifest.permission.WRITE_CALENDAR
+                                    )
+                                )
+                            }
+                            .testTag("cal_connect_google_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = "Conectar Google Agenda",
+                                        tint = MaterialTheme.colorScheme.onPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Conectar Google Agenda",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = "Sincronize tarefas do Citra e veja seus eventos da agenda aqui.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                imageVector = Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.EventAvailable,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (externalEventsForDay.isEmpty()) {
+                                        "Google Agenda conectada"
+                                    } else {
+                                        "Agenda: ${externalEventsForDay.size} evento(s) neste dia"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FilledTonalButton(
+                                onClick = { viewModel.syncGoogleCalendarNow(showToast = true) },
+                                enabled = !isCalendarSyncing,
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp),
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("cal_sync_now_btn")
+                            ) {
+                                if (isCalendarSyncing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(14.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Sync,
+                                        contentDescription = "Sincronizar agora",
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isCalendarSyncing) "Sincronizando" else "Sincronizar",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
@@ -698,7 +912,12 @@ fun CalendarScreen(
                                 )
                                 Spacer(modifier = Modifier.height(2.dp))
                                 Text(
-                                    text = "${tasksForDay.size} compromissos • ${habitsForDay.size} hábitos",
+                                    text = buildString {
+                                        append("${tasksForDay.size} compromissos • ${habitsForDay.size} hábitos")
+                                        if (externalEventsForDay.isNotEmpty()) {
+                                            append(" • ${externalEventsForDay.size} agenda")
+                                        }
+                                    },
                                     style = MaterialTheme.typography.titleMedium,
                                     fontWeight = FontWeight.Bold,
                                     color = MaterialTheme.colorScheme.onSurface
@@ -828,6 +1047,7 @@ fun CalendarScreen(
                             is CalendarTimelineEntry.HabitEntry -> "h_${entry.habit.id}_$index"
                             is CalendarTimelineEntry.TaskEntry -> "t_${entry.task.id}_$index"
                             is CalendarTimelineEntry.NoteEntry -> "n_${entry.note.id}_$index"
+                            is CalendarTimelineEntry.ExternalEventEntry -> "e_${entry.event.eventId}_${entry.event.instanceBeginMs}_$index"
                         }
                     }
                 ) { index, entry ->
@@ -836,6 +1056,7 @@ fun CalendarScreen(
                         is CalendarTimelineEntry.HabitEntry -> if (entry.isCompletedOnDay) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant
                         is CalendarTimelineEntry.TaskEntry -> MaterialTheme.colorScheme.primary
                         is CalendarTimelineEntry.NoteEntry -> MaterialTheme.colorScheme.tertiary
+                        is CalendarTimelineEntry.ExternalEventEntry -> Color(entry.event.calendarColor)
                     }
 
                     Row(
@@ -853,7 +1074,7 @@ fun CalendarScreen(
                             horizontalAlignment = Alignment.CenterHorizontally
                         ) {
                             Text(
-                                text = entry.sortTime,
+                                text = if (entry is CalendarTimelineEntry.ExternalEventEntry && entry.event.allDay) "Dia" else entry.sortTime,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.ExtraBold,
                                 color = timeLabelColor
@@ -879,8 +1100,12 @@ fun CalendarScreen(
                                     TimelineHabitCard(
                                         habit = entry.habit,
                                         isDone = entry.isCompletedOnDay,
+                                        todayLog = entry.todayLog,
                                         canToggle = selectedDateStr == todayStr,
-                                        onToggle = { viewModel.toggleHabitToday(entry.habit) }
+                                        onToggle = { viewModel.toggleHabitToday(entry.habit) },
+                                        onStepNumeric = { delta -> viewModel.stepNumericHabit(entry.habit, delta, selectedDateStr) },
+                                        onStartTimedFocus = { onStartPomodoroForHabit(entry.habit) },
+                                        onMarkAvoid = { isRelapse -> viewModel.markAvoidHabitStatus(entry.habit, isRelapse, selectedDateStr) }
                                     )
                                 }
                                 is CalendarTimelineEntry.TaskEntry -> {
@@ -896,6 +1121,12 @@ fun CalendarScreen(
                                     TimelineNoteCard(
                                         note = entry.note,
                                         onClick = { activeNoteForEditor = entry.note }
+                                    )
+                                }
+                                is CalendarTimelineEntry.ExternalEventEntry -> {
+                                    TimelineExternalEventCard(
+                                        event = entry.event,
+                                        onClick = { selectedExternalEvent = entry.event }
                                     )
                                 }
                             }
@@ -996,9 +1227,112 @@ fun CalendarScreen(
             initialDateStr = selectedDateStr,
             onlyAskTime = true,
             onDismiss = { showAddTaskDialog = false },
-            onConfirm = { title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loopAlarm, disruptive ->
-                viewModel.addTask(title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loopAlarm, disruptive)
+            onConfirmWithSync = { title, category, priority, dueText, dueTimestamp, minutesBefore, soundUri, loopAlarm, disruptive, syncToCal ->
+                viewModel.addTask(
+                    title = title,
+                    category = category,
+                    priority = priority,
+                    dueDateText = dueText,
+                    dueTimestamp = dueTimestamp,
+                    reminderMinutesBefore = minutesBefore,
+                    customSoundUri = soundUri,
+                    loopAlarm = loopAlarm,
+                    isDisruptive = disruptive,
+                    syncToCalendar = syncToCal
+                )
                 showAddTaskDialog = false
+            }
+        )
+    }
+
+    selectedExternalEvent?.let { extEvent ->
+        AlertDialog(
+            onDismissRequest = { selectedExternalEvent = null },
+            icon = {
+                Icon(
+                    imageVector = Icons.Default.Event,
+                    contentDescription = null,
+                    tint = Color(extEvent.calendarColor)
+                )
+            },
+            title = {
+                Text(
+                    text = extEvent.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = if (extEvent.allDay) {
+                            "${extEvent.dateStr} • Dia inteiro"
+                        } else {
+                            "${extEvent.dateStr} • ${extEvent.startTimeStr} - ${extEvent.endTimeStr}"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    if (extEvent.calendarDisplayName.isNotBlank()) {
+                        Text(
+                            text = "Agenda: ${extEvent.calendarDisplayName}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (extEvent.location.isNotBlank()) {
+                        Text(
+                            text = "Local: ${extEvent.location}",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (extEvent.description.isNotBlank()) {
+                        Text(
+                            text = extEvent.description.take(260),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = {
+                            viewModel.createAndOpenNoteFromExternalEvent(extEvent) { createdNote ->
+                                selectedExternalEvent = null
+                                activeNoteForEditor = createdNote
+                            }
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ext_event_create_note_btn")
+                    ) {
+                        Icon(Icons.Default.NoteAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Criar Nota vinculada", fontWeight = FontWeight.Bold)
+                    }
+                    FilledTonalButton(
+                        onClick = {
+                            viewModel.importExternalEventAsTask(extEvent)
+                            selectedExternalEvent = null
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("ext_event_to_task_btn")
+                    ) {
+                        Icon(Icons.Default.AddTask, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Converter em Tarefa Citra", fontWeight = FontWeight.Bold)
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { selectedExternalEvent = null }) {
+                    Text("Fechar")
+                }
             }
         )
     }
@@ -1040,9 +1374,15 @@ private fun LegendDotItem(
 private fun TimelineHabitCard(
     habit: Habit,
     isDone: Boolean,
+    todayLog: HabitLog?,
     canToggle: Boolean,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onStepNumeric: (Int) -> Unit,
+    onStartTimedFocus: () -> Unit,
+    onMarkAvoid: (Boolean) -> Unit
 ) {
+    val variant = habit.resolvedVariant
+    val isRelapsed = variant == HabitVariant.AVOID && todayLog?.status == HabitLog.STATUS_RELAPSED
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = if (isDone) {
@@ -1055,7 +1395,8 @@ private fun TimelineHabitCard(
             .fillMaxWidth()
             .border(
                 1.dp,
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
+                if (isRelapsed) MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f),
                 RoundedCornerShape(20.dp)
             )
     ) {
@@ -1088,11 +1429,23 @@ private fun TimelineHabitCard(
                                     modifier = Modifier.size(13.dp)
                                 )
                                 Text(
-                                    text = "Concluído",
+                                    text = if (variant == HabitVariant.AVOID) "Dia limpo" else "Concluído",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
                             }
+                        }
+                    } else if (isRelapsed) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.errorContainer
+                        ) {
+                            Text(
+                                text = "Recaída",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
                         }
                     }
 
@@ -1113,7 +1466,7 @@ private fun TimelineHabitCard(
                         color = MaterialTheme.colorScheme.surfaceVariant
                     ) {
                         Text(
-                            text = "Hábito",
+                            text = if (variant == HabitVariant.CHECK) "Hábito" else variant.label,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
@@ -1173,12 +1526,14 @@ private fun TimelineHabitCard(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val progressTxt = when (variant) {
+                            HabitVariant.NUMERIC -> "${todayLog?.progressValue ?: 0}/${habit.targetValue} ${habit.unit.ifBlank { "un." }}"
+                            HabitVariant.TIMED -> "${todayLog?.progressValue ?: 0}/${habit.targetValue} min"
+                            HabitVariant.AVOID -> if (isRelapsed) "Recaída registrada" else "${habit.currentStreak}d limpo"
+                            HabitVariant.CHECK -> if (isDone) "Meta alcançada" else "Avisa ${habit.reminderLeadMinutes}m antes"
+                        }
                         Text(
-                            text = if (isDone) {
-                                "Meta alcançada • ${habit.getFrequencyLabel()} • ${habit.currentStreak}d seguidos"
-                            } else {
-                                "${habit.getFrequencyLabel()} • Avisa ${habit.reminderLeadMinutes}m antes • ${habit.currentStreak}d seguidos"
-                            },
+                            text = "$progressTxt • ${habit.getFrequencyLabel()}",
                             style = MaterialTheme.typography.bodySmall,
                             color = if (isDone) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
@@ -1189,21 +1544,84 @@ private fun TimelineHabitCard(
 
                 Spacer(modifier = Modifier.width(8.dp))
 
-                Surface(
-                    shape = CircleShape,
-                    color = if (isDone) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant,
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .clickable(enabled = canToggle) { onToggle() }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.Default.Check,
-                            contentDescription = "Completar hábito",
-                            tint = if (isDone) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
+                when (variant) {
+                    HabitVariant.NUMERIC -> {
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onStepNumeric(habit.stepValue.coerceAtLeast(1)) }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = "+${habit.stepValue.coerceAtLeast(1)}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HabitVariant.TIMED -> {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { onStartTimedFocus() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.PlayArrow,
+                                    contentDescription = "Iniciar Foco do Hábito",
+                                    tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                    HabitVariant.AVOID -> {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isDone) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { onMarkAvoid(false) }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Shield,
+                                    contentDescription = "Marcar Dia Limpo",
+                                    tint = if (isDone) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                    HabitVariant.CHECK -> {
+                        Surface(
+                            shape = CircleShape,
+                            color = if (isDone) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable(enabled = canToggle) { onToggle() }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Check,
+                                    contentDescription = "Completar hábito",
+                                    tint = if (isDone) MaterialTheme.colorScheme.onSecondary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -1369,7 +1787,12 @@ private fun TimelineTaskCard(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Previsto para as $timeText",
+                                text = buildString {
+                                    append("Previsto para as $timeText")
+                                    if (task.calendarEventId != null && task.syncToCalendar) {
+                                        append(" • Agenda")
+                                    }
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1
@@ -1477,6 +1900,105 @@ private fun TimelineNoteCard(
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(18.dp)
             )
+        }
+    }
+}
+
+@Composable
+private fun TimelineExternalEventCard(
+    event: ExternalCalendarEvent,
+    onClick: () -> Unit
+) {
+    val accentColor = Color(event.calendarColor)
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.5.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .border(
+                1.dp,
+                accentColor.copy(alpha = 0.35f),
+                RoundedCornerShape(20.dp)
+            )
+            .clip(RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .testTag("ext_event_card_${event.eventId}_${event.instanceBeginMs}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(IntrinsicSize.Min)
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(6.dp)
+                    .fillMaxHeight()
+                    .background(accentColor)
+            )
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = accentColor.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = event.calendarDisplayName.ifBlank { "Google Agenda" },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Text(
+                            text = if (event.allDay) "Dia inteiro" else "${event.startTimeStr} - ${event.endTimeStr}",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
+                    Text(
+                        text = event.title,
+                        style = MaterialTheme.typography.bodyLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (event.location.isNotBlank()) {
+                        Text(
+                            text = event.location,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Icon(
+                    imageVector = Icons.Default.OpenInNew,
+                    contentDescription = "Ações do evento da Agenda",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
         }
     }
 }

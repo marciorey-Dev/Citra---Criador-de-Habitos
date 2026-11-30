@@ -3,6 +3,29 @@ package com.example.data.model
 import androidx.room.Entity
 import androidx.room.PrimaryKey
 
+enum class HabitVariant(val id: String, val label: String, val shortLabel: String) {
+    CHECK("CHECK", "Check Simples", "Check"),
+    NUMERIC("NUMERIC", "Meta Numérica", "Numérico"),
+    TIMED("TIMED", "Meta de Tempo", "Tempo"),
+    AVOID("AVOID", "Evitar (Abstinência)", "Evitar");
+
+    companion object {
+        fun fromId(id: String?): HabitVariant =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: CHECK
+    }
+}
+
+enum class HabitJournalMode(val id: String, val label: String) {
+    NONE("NONE", "Desativado"),
+    DAILY_UNIFIED("DAILY_UNIFIED", "Nota Diária Unificada"),
+    HABIT_DEDICATED("HABIT_DEDICATED", "Caderno do Hábito");
+
+    companion object {
+        fun fromId(id: String?): HabitJournalMode =
+            entries.firstOrNull { it.id.equals(id, ignoreCase = true) } ?: NONE
+    }
+}
+
 @Entity(tableName = "habits")
 data class Habit(
     @PrimaryKey(autoGenerate = true)
@@ -19,8 +42,20 @@ data class Habit(
     val completedDatesCsv: String = "", // comma-separated YYYY-MM-DD
     val customSoundUri: String = "",
     val loopAlarm: Boolean = false,
+    val habitVariant: String = HabitVariant.CHECK.id,
+    val targetValue: Int = 1,
+    val unit: String = "",
+    val stepValue: Int = 1,
+    val autoJournalMode: String = HabitJournalMode.NONE.id,
+    val linkedJournalNoteUuid: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+val Habit.resolvedVariant: HabitVariant
+    get() = HabitVariant.fromId(habitVariant)
+
+val Habit.resolvedJournalMode: HabitJournalMode
+    get() = HabitJournalMode.fromId(autoJournalMode)
 
 fun getMondayOfCurrentWeek(cal: java.util.Calendar = java.util.Calendar.getInstance()): java.util.Calendar {
     val c = (cal.clone() as java.util.Calendar).apply {
@@ -109,5 +144,21 @@ fun Habit.getFrequencyLabel(): String {
             if (parts.isEmpty()) "Todo dia"
             else parts.sorted().joinToString(", ") { dayMap[it] ?: "Dia $it" }
         }
+    }
+}
+
+fun Habit.getVariantTargetSummary(): String {
+    return when (resolvedVariant) {
+        HabitVariant.CHECK -> "Check diário"
+        HabitVariant.NUMERIC -> {
+            val safeTarget = targetValue.coerceAtLeast(1)
+            val cleanUnit = unit.trim().ifBlank { "un." }
+            "Meta: $safeTarget $cleanUnit (+${stepValue.coerceAtLeast(1)})"
+        }
+        HabitVariant.TIMED -> {
+            val safeMins = targetValue.coerceAtLeast(1)
+            "Meta: $safeMins min de foco"
+        }
+        HabitVariant.AVOID -> "Evitar (abstinência)"
     }
 }

@@ -28,6 +28,7 @@ object BackupManager {
         val finLinks = finDao.getAllLinksSync()
         val finRates = finDao.getAllExchangeRatesSync()
         val finExecutions = finDao.getAllExecutionsSync()
+        val habitLogs = database.habitLogDao().getAllLogsSync()
 
         return createBackupJson(
             tasks = tasks,
@@ -44,7 +45,8 @@ object BackupManager {
             financeNoteLinks = finLinks,
             noteVersions = noteVersions,
             financeExchangeRates = finRates,
-            financeLinkExecutions = finExecutions
+            financeLinkExecutions = finExecutions,
+            habitLogs = habitLogs
         )
     }
 
@@ -67,7 +69,8 @@ object BackupManager {
         noteVersions: List<NoteVersion> = emptyList(),
         financeExchangeRates: List<FinanceExchangeRate> = emptyList(),
         financeLinkExecutions: List<FinanceLinkExecution> = emptyList(),
-        preferences: Map<String, Any> = emptyMap()
+        preferences: Map<String, Any> = emptyMap(),
+        habitLogs: List<HabitLog> = emptyList()
     ): String {
         val root = JSONObject()
         root.put("version", 3)
@@ -91,6 +94,10 @@ object BackupManager {
                 put("loopAlarm", t.loopAlarm)
                 put("isDisruptive", t.isDisruptive)
                 put("isWontDo", t.isWontDo)
+                put("syncToCalendar", t.syncToCalendar)
+                put("calendarEventId", t.calendarEventId ?: JSONObject.NULL)
+                put("lastCalendarSyncAt", t.lastCalendarSyncAt ?: JSONObject.NULL)
+                put("sourceExternalEventKey", t.sourceExternalEventKey ?: JSONObject.NULL)
                 put("createdAt", t.createdAt)
             }
             tasksArray.put(obj)
@@ -114,11 +121,34 @@ object BackupManager {
                 put("completedDatesCsv", h.completedDatesCsv)
                 put("customSoundUri", h.customSoundUri)
                 put("loopAlarm", h.loopAlarm)
+                put("habitVariant", h.habitVariant)
+                put("targetValue", h.targetValue)
+                put("unit", h.unit)
+                put("stepValue", h.stepValue)
+                put("autoJournalMode", h.autoJournalMode)
+                put("linkedJournalNoteUuid", h.linkedJournalNoteUuid ?: JSONObject.NULL)
                 put("createdAt", h.createdAt)
             }
             habitsArray.put(obj)
         }
         root.put("habits", habitsArray)
+
+        // Habit Logs
+        val habitLogsArray = JSONArray()
+        habitLogs.forEach { hl ->
+            habitLogsArray.put(
+                JSONObject().apply {
+                    put("habitId", hl.habitId)
+                    put("dateStr", hl.dateStr)
+                    put("progressValue", hl.progressValue)
+                    put("focusedMinutes", hl.focusedMinutes)
+                    put("status", hl.status)
+                    put("dailyNoteSnippet", hl.dailyNoteSnippet)
+                    put("updatedAt", hl.updatedAt)
+                }
+            )
+        }
+        root.put("habitLogs", habitLogsArray)
 
         // Sessions (Statistics)
         val sessionsArray = JSONArray()
@@ -427,6 +457,10 @@ object BackupManager {
                         loopAlarm = obj.optBoolean("loopAlarm", false),
                         isDisruptive = obj.optBoolean("isDisruptive", false),
                         isWontDo = obj.optBoolean("isWontDo", false),
+                        syncToCalendar = obj.optBoolean("syncToCalendar", true),
+                        calendarEventId = if (obj.isNull("calendarEventId")) null else obj.optLong("calendarEventId"),
+                        lastCalendarSyncAt = if (obj.isNull("lastCalendarSyncAt")) null else obj.optLong("lastCalendarSyncAt"),
+                        sourceExternalEventKey = if (obj.isNull("sourceExternalEventKey")) null else obj.optString("sourceExternalEventKey").takeIf { it.isNotBlank() },
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                     )
                 )
@@ -453,9 +487,38 @@ object BackupManager {
                         completedDatesCsv = obj.optString("completedDatesCsv", ""),
                         customSoundUri = obj.optString("customSoundUri", ""),
                         loopAlarm = obj.optBoolean("loopAlarm", false),
+                        habitVariant = obj.optString("habitVariant", HabitVariant.CHECK.id),
+                        targetValue = obj.optInt("targetValue", 1).coerceAtLeast(1),
+                        unit = obj.optString("unit", ""),
+                        stepValue = obj.optInt("stepValue", 1).coerceAtLeast(1),
+                        autoJournalMode = obj.optString("autoJournalMode", HabitJournalMode.NONE.id),
+                        linkedJournalNoteUuid = if (obj.isNull("linkedJournalNoteUuid")) null else obj.optString("linkedJournalNoteUuid").takeIf { it.isNotBlank() },
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                     )
                 )
+            }
+        }
+
+        val habitLogsList = mutableListOf<HabitLog>()
+        if (root.has("habitLogs")) {
+            val arr = root.getJSONArray("habitLogs")
+            for (i in 0 until arr.length()) {
+                val obj = arr.getJSONObject(i)
+                val dateStr = obj.optString("dateStr", "")
+                val habitId = obj.optLong("habitId", 0L)
+                if (habitId > 0L && dateStr.isNotBlank()) {
+                    habitLogsList.add(
+                        HabitLog(
+                            habitId = habitId,
+                            dateStr = dateStr,
+                            progressValue = obj.optInt("progressValue", 0),
+                            focusedMinutes = obj.optInt("focusedMinutes", 0),
+                            status = obj.optString("status", HabitLog.STATUS_PENDING),
+                            dailyNoteSnippet = obj.optString("dailyNoteSnippet", ""),
+                            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
+                        )
+                    )
+                }
             }
         }
 
@@ -794,7 +857,8 @@ object BackupManager {
             noteVersions = noteVersionsList,
             financeExchangeRates = finRatesList,
             financeLinkExecutions = finExecList,
-            preferences = prefsMap
+            preferences = prefsMap,
+            habitLogs = habitLogsList
         )
     }
 
@@ -1263,5 +1327,6 @@ data class BackupParsedData(
     val noteVersions: List<NoteVersion> = emptyList(),
     val financeExchangeRates: List<FinanceExchangeRate> = emptyList(),
     val financeLinkExecutions: List<FinanceLinkExecution> = emptyList(),
-    val preferences: Map<String, Any> = emptyMap()
+    val preferences: Map<String, Any> = emptyMap(),
+    val habitLogs: List<HabitLog> = emptyList()
 )

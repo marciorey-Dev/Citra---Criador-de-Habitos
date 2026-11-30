@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.local.AppDatabase
 import com.example.data.local.PreferencesManager
 import com.example.data.model.FocusSession
+import com.example.data.model.resolvedVariant
 import com.example.data.repository.CitraRepository
 import com.example.service.AlarmRingService
 import com.example.service.FocusDistractionService
@@ -103,15 +104,32 @@ object TimerCompletionCoordinator {
                 )
                 repository.recordFocusSession(session)
 
-                // Link habit check-in if configured and not already completed today
+                // Link habit progress / check-in if configured
                 if (snapshot.linkedHabitId != null) {
                     try {
                         val habit = db.habitDao().getHabitById(snapshot.linkedHabitId)
                         if (habit != null) {
-                            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date(now))
-                            val alreadyDone = habit.completedDatesCsv.split(",").any { it.trim() == todayStr }
-                            if (!alreadyDone) {
-                                repository.toggleHabitTodayWithConsecutiveDays(habit)
+                            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(now))
+                            when (habit.resolvedVariant) {
+                                com.example.data.model.HabitVariant.TIMED -> {
+                                    repository.recordTimedHabitMinutes(
+                                        habit = habit,
+                                        addedMinutes = snapshot.focusMinutes,
+                                        dateStr = todayStr
+                                    )
+                                }
+                                com.example.data.model.HabitVariant.AVOID -> {
+                                    val alreadyDone = habit.completedDatesCsv.split(",").any { it.trim() == todayStr }
+                                    if (!alreadyDone) {
+                                        repository.recordAvoidHabitStatus(habit, dateStr = todayStr, isRelapse = false)
+                                    }
+                                }
+                                else -> {
+                                    val alreadyDone = habit.completedDatesCsv.split(",").any { it.trim() == todayStr }
+                                    if (!alreadyDone) {
+                                        repository.toggleHabitTodayWithConsecutiveDays(habit, targetDateStr = todayStr)
+                                    }
+                                }
                             }
                         }
                     } catch (_: Exception) {}

@@ -409,6 +409,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val habits: StateFlow<List<Habit>> = repository.allHabits
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val habitLogs: StateFlow<List<HabitLog>> = repository.allHabitLogs
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     val notes: StateFlow<List<Note>> = repository.allNotes
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
@@ -429,6 +432,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val unlockedAchievementsCount: StateFlow<Int> = repository.unlockedAchievementsCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    // Google Calendar (Android local CalendarContract) Sync State
+    val calendarSyncEnabled: StateFlow<Boolean> = preferencesManager.calendarSyncEnabled
+    val targetCalendarId: StateFlow<Long?> = preferencesManager.targetCalendarId
+    val hiddenExternalCalendarIds: StateFlow<Set<Long>> = preferencesManager.hiddenExternalCalendarIds
+    val excludedCalendarSyncCategories: StateFlow<Set<String>> = preferencesManager.excludedCalendarSyncCategories
+    val calendarDefaultDurationMinutes: StateFlow<Int> = preferencesManager.calendarDefaultDurationMinutes
+    val calendarMarkCompletedInTitle: StateFlow<Boolean> = preferencesManager.calendarMarkCompletedInTitle
+    val showExternalEventsInCalendar: StateFlow<Boolean> = preferencesManager.showExternalEventsInCalendar
+    val calendarLastSyncedAt: StateFlow<Long> = preferencesManager.calendarLastSyncedAt
+
+    private val _hasCalendarPermission = MutableStateFlow(
+        com.example.calendar.CalendarContractSyncEngine.hasCalendarPermissions(application)
+    )
+    val hasCalendarPermission: StateFlow<Boolean> = _hasCalendarPermission.asStateFlow()
+
+    private val _deviceCalendars = MutableStateFlow<List<DeviceCalendarInfo>>(emptyList())
+    val deviceCalendars: StateFlow<List<DeviceCalendarInfo>> = _deviceCalendars.asStateFlow()
+
+    private val _externalCalendarEvents = MutableStateFlow<List<ExternalCalendarEvent>>(emptyList())
+    val externalCalendarEvents: StateFlow<List<ExternalCalendarEvent>> = _externalCalendarEvents.asStateFlow()
+
+    private val _isCalendarSyncing = MutableStateFlow(false)
+    val isCalendarSyncing: StateFlow<Boolean> = _isCalendarSyncing.asStateFlow()
+
+    private var calendarContentObserver: android.database.ContentObserver? = null
+    private var calendarObserverRefreshJob: Job? = null
 
     // Flexible Pomodoro State (remembers last used session configuration and always requires picking a category)
     private val _pomodoroState = MutableStateFlow(
@@ -770,6 +800,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             .launchIn(viewModelScope)
+
+        refreshCalendarPermissionAndCalendars()
+        registerCalendarObserverIfPermitted()
+        com.example.calendar.CalendarSyncWorker.syncSchedule(
+            application,
+            preferencesManager.calendarSyncEnabled.value && _hasCalendarPermission.value
+        )
+        combine(
+            _selectedCalendarDate,
+            hiddenExternalCalendarIds,
+            showExternalEventsInCalendar,
+            tasks
+        ) { dateStr, _, _, _ -> dateStr }
+            .debounce(180L)
+            .onEach { dateStr ->
+                refreshExternalCalendarEvents(dateStr)
+            }
+            .launchIn(viewModelScope)
     }
 
     private fun scheduleReadyBackupRefresh(delayMs: Long = 1000L) {
@@ -820,7 +868,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 notes = notes.value,
                 focusSessions = focusSessions.value,
                 categories = categories.value,
-                achievements = achievements.value
+                achievements = achievements.value,
+                habitLogs = habitLogs.value
             )
         }
     }
@@ -1158,8 +1207,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun linkHabitToPomodoro(habit: Habit?) {
-        _pomodoroState.update {
-            it.copy(linkedHabit = habit)
+        _pomodoroState.update { state ->
+            if (habit == null) {
+                state.copy(linkedHabit = null)
+            } else {
+                val shouldApplyTargetDuration = !state.isRunning && !state.isPaused &&
+                    habit.resolvedVariant == HabitVariant.TIMED && habit.targetValue > 0
+                val targetFocusMins = if (shouldApplyTargetDuration) {
+                    habit.targetValue.coerceIn(5, 120)
+                } else {
+                    state.focusMinutes
+                }
+                state.copy(
+                    linkedHabit = habit,
+                    selectedCategory = habit.category.ifBlank { state.selectedCategory },
+                    focusMinutes = targetFocusMins,
+                    remainingSeconds = if (shouldApplyTargetDuration) targetFocusMins * 60 else state.remainingSeconds,
+                    totalPhaseSeconds = if (shouldApplyTargetDuration) targetFocusMins * 60 else state.totalPhaseSeconds
+                )
+            }
         }
     }
 
@@ -1311,18 +1377,28 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         currentSessionToken = ""
         val state = _pomodoroState.value
 
-        if (state.isStopwatchMode && state.stopwatchSeconds >= 60 && state.selectedCategory.isNotBlank()) {
+        if (state.isStopwatchMode && state.stopwatchSeconds >= 60) {
             val elapsedMins = state.stopwatchSeconds / 60
             viewModelScope.launch {
-                val session = FocusSession(
-                    category = state.selectedCategory,
-                    durationMinutes = elapsedMins,
-                    breakMinutes = 0,
-                    cycleCount = 0,
-                    linkedTaskId = state.linkedTask?.id,
-                    linkedTaskTitle = state.linkedTask?.title
-                )
-                repository.recordFocusSession(session)
+                if (state.selectedCategory.isNotBlank()) {
+                    val session = FocusSession(
+                        category = state.selectedCategory,
+                        durationMinutes = elapsedMins,
+                        breakMinutes = 0,
+                        cycleCount = 0,
+                        linkedTaskId = state.linkedTask?.id,
+                        linkedTaskTitle = state.linkedTask?.title
+                    )
+                    repository.recordFocusSession(session)
+                }
+                val linkedHabit = state.linkedHabit
+                if (linkedHabit != null && linkedHabit.resolvedVariant == HabitVariant.TIMED) {
+                    repository.recordTimedHabitMinutes(
+                        habit = linkedHabit,
+                        addedMinutes = elapsedMins,
+                        dateStr = todayString
+                    )
+                }
             }
         }
 
@@ -1396,7 +1472,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reminderMinutesBefore: Int,
         customSoundUri: String = "",
         loopAlarm: Boolean? = null,
-        isDisruptive: Boolean? = null
+        isDisruptive: Boolean? = null,
+        syncToCalendar: Boolean? = null,
+        sourceExternalEventKey: String? = null
     ) {
         val defaultMode = preferencesManager.defaultTaskAlertMode.value
         val resolvedDisruptive = isDisruptive ?: (loopAlarm == null && defaultMode == ProfileDefaultsResolver.TASK_ALERT_DISRUPTIVE)
@@ -1405,18 +1483,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         } else {
             loopAlarm ?: (defaultMode == ProfileDefaultsResolver.TASK_ALERT_ALARM)
         }
+        val cleanCategory = category.ifBlank { "Estudos" }
+        val resolvedCalendarSync = syncToCalendar ?: preferencesManager.isCategoryCalendarSyncEnabled(cleanCategory)
         viewModelScope.launch {
             repository.insertTask(
                 Task(
                     title = title,
-                    category = category.ifBlank { "Estudos" },
+                    category = cleanCategory,
                     priority = priority,
                     dueDateText = dueDateText.ifBlank { todayString },
                     dueDateTimestamp = dueTimestamp,
                     reminderMinutesBefore = reminderMinutesBefore,
                     customSoundUri = customSoundUri,
                     loopAlarm = resolvedLoop,
-                    isDisruptive = resolvedDisruptive
+                    isDisruptive = resolvedDisruptive,
+                    syncToCalendar = resolvedCalendarSync,
+                    sourceExternalEventKey = sourceExternalEventKey
                 )
             )
             _userMessage.emit("Tarefa criada com sucesso!")
@@ -1697,7 +1779,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     financeNoteLinks = backupData.financeNoteLinks,
                                     noteVersions = backupData.noteVersions,
                                     financeExchangeRates = backupData.financeExchangeRates,
-                                    financeLinkExecutions = backupData.financeLinkExecutions
+                                    financeLinkExecutions = backupData.financeLinkExecutions,
+                                    habitLogs = backupData.habitLogs
                                 )
                                 if (backupData.preferences.isNotEmpty()) {
                                     preferencesManager.importPreferencesMap(backupData.preferences)
@@ -2331,7 +2414,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         reminderLeadMinutes: Int,
         frequencyDays: String,
         customSoundUri: String = "",
-        loopAlarm: Boolean = false
+        loopAlarm: Boolean = false,
+        habitVariant: String = HabitVariant.CHECK.id,
+        targetValue: Int = 1,
+        unit: String = "",
+        stepValue: Int = 1,
+        autoJournalMode: String = HabitJournalMode.NONE.id
     ) {
         viewModelScope.launch {
             repository.insertHabit(
@@ -2343,7 +2431,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     reminderLeadMinutes = reminderLeadMinutes,
                     frequencyDays = frequencyDays.ifBlank { "ALL" },
                     customSoundUri = customSoundUri,
-                    loopAlarm = loopAlarm
+                    loopAlarm = loopAlarm,
+                    habitVariant = habitVariant,
+                    targetValue = targetValue.coerceAtLeast(1),
+                    unit = unit.trim(),
+                    stepValue = stepValue.coerceAtLeast(1),
+                    autoJournalMode = autoJournalMode
                 )
             )
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
@@ -2359,21 +2452,63 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun toggleHabitToday(habit: Habit) {
+    fun toggleHabitToday(habit: Habit, dateStr: String = todayString) {
         viewModelScope.launch {
             vibrate(40)
-            val (isDone, consecutiveDays) = repository.toggleHabitTodayWithConsecutiveDays(habit)
+            val (isDone, consecutiveDays) = repository.toggleHabitTodayWithConsecutiveDays(habit, targetDateStr = dateStr)
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             if (isDone) {
-                val consecutiveDays = consecutiveDays
                 val msg = if (consecutiveDays >= 2) {
-                    "$consecutiveDays dias seguidos em '${habit.title}'! Consequência mantida!"
+                    "$consecutiveDays dias seguidos em '${habit.title}'!"
                 } else {
-                    "'${habit.title}' cumprido hoje!"
+                    "'${habit.title}' cumprido!"
                 }
                 _userMessage.emit(msg)
             } else {
-                _userMessage.emit("Hábito desmarcado para hoje.")
+                _userMessage.emit("Hábito desmarcado.")
+            }
+        }
+    }
+
+    fun stepNumericHabit(habit: Habit, delta: Int, dateStr: String = todayString) {
+        viewModelScope.launch {
+            vibrate(25)
+            val (log, isCompleted) = repository.incrementNumericHabit(habit, delta, dateStr)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
+            if (isCompleted && delta > 0) {
+                val unitTxt = habit.unit.trim().ifBlank { "un." }
+                _userMessage.emit("Meta atingida em '${habit.title}': ${log.progressValue}/${habit.targetValue} $unitTxt")
+            }
+        }
+    }
+
+    fun markAvoidHabitStatus(habit: Habit, isRelapse: Boolean, dateStr: String = todayString) {
+        viewModelScope.launch {
+            vibrate(if (isRelapse) 60 else 35)
+            val (_, updated) = repository.recordAvoidHabitStatus(habit, dateStr, isRelapse)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
+            if (isRelapse) {
+                _userMessage.emit("Recaída registrada em '${habit.title}'. Recomece com calma!")
+            } else {
+                _userMessage.emit("Dia limpo em '${habit.title}' (${updated.currentStreak}d seguidos)")
+            }
+        }
+    }
+
+    fun openOrCreateHabitJournalNote(
+        habit: Habit,
+        dateStr: String = todayString,
+        onReady: (Note) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val note = com.example.util.HabitJournalNoteEngine.resolveOrCreateJournalNoteForHabit(
+                database = database,
+                context = getApplication(),
+                habit = habit,
+                dateStr = dateStr
+            )
+            withContext(Dispatchers.Main) {
+                onReady(note)
             }
         }
     }
@@ -2921,9 +3056,221 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Calendar Action
+    // Calendar & Google Calendar Integration Actions
     fun selectCalendarDate(dateStr: String) {
         _selectedCalendarDate.value = dateStr
+    }
+
+    fun refreshCalendarPermissionAndCalendars() {
+        val ctx = getApplication<Application>()
+        val granted = com.example.calendar.CalendarContractSyncEngine.hasCalendarPermissions(ctx)
+        _hasCalendarPermission.value = granted
+        if (granted) {
+            viewModelScope.launch(Dispatchers.IO) {
+                _deviceCalendars.value = com.example.calendar.CalendarContractSyncEngine.queryDeviceCalendars(ctx)
+                refreshExternalCalendarEvents(_selectedCalendarDate.value)
+            }
+        } else {
+            _deviceCalendars.value = emptyList()
+            _externalCalendarEvents.value = emptyList()
+        }
+    }
+
+    fun onCalendarPermissionsResult(granted: Boolean) {
+        _hasCalendarPermission.value = granted
+        if (granted) {
+            preferencesManager.setCalendarSyncEnabled(true)
+            refreshCalendarPermissionAndCalendars()
+            registerCalendarObserverIfPermitted()
+            com.example.calendar.CalendarSyncWorker.syncSchedule(getApplication(), true)
+            syncGoogleCalendarNow(showToast = true)
+        } else {
+            viewModelScope.launch {
+                _userMessage.emit("Permissão de Agenda não concedida. Os dados do Citra seguem offline.")
+            }
+        }
+    }
+
+    fun setCalendarSyncEnabled(enabled: Boolean) {
+        preferencesManager.setCalendarSyncEnabled(enabled)
+        com.example.calendar.CalendarSyncWorker.syncSchedule(
+            getApplication(),
+            enabled && _hasCalendarPermission.value
+        )
+        if (enabled && _hasCalendarPermission.value) {
+            syncGoogleCalendarNow(showToast = false)
+        }
+    }
+
+    fun setTargetCalendarId(calendarId: Long?) {
+        preferencesManager.setTargetCalendarId(calendarId)
+    }
+
+    fun setExternalCalendarVisible(calendarId: Long, visible: Boolean) {
+        preferencesManager.setExternalCalendarVisible(calendarId, visible)
+    }
+
+    fun setCategoryCalendarSyncEnabled(categoryName: String, enabled: Boolean) {
+        preferencesManager.setCategoryCalendarSyncEnabled(categoryName, enabled)
+    }
+
+    fun setCalendarDefaultDurationMinutes(minutes: Int) {
+        preferencesManager.setCalendarDefaultDurationMinutes(minutes)
+    }
+
+    fun setCalendarMarkCompletedInTitle(mark: Boolean) {
+        preferencesManager.setCalendarMarkCompletedInTitle(mark)
+    }
+
+    fun setShowExternalEventsInCalendar(show: Boolean) {
+        preferencesManager.setShowExternalEventsInCalendar(show)
+    }
+
+    fun syncGoogleCalendarNow(showToast: Boolean = true) {
+        val ctx = getApplication<Application>()
+        if (!com.example.calendar.CalendarContractSyncEngine.hasCalendarPermissions(ctx)) {
+            _hasCalendarPermission.value = false
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            _isCalendarSyncing.value = true
+            try {
+                _deviceCalendars.value = com.example.calendar.CalendarContractSyncEngine.queryDeviceCalendars(ctx)
+                val syncedCount = com.example.calendar.CalendarContractSyncEngine.syncAllPendingAndTrackedTasks(
+                    context = ctx,
+                    database = database,
+                    prefs = preferencesManager
+                )
+                refreshExternalCalendarEvents(_selectedCalendarDate.value)
+                if (showToast) {
+                    _userMessage.emit(
+                        if (syncedCount > 0) "Google Agenda sincronizado ($syncedCount atualizações)."
+                        else "Google Agenda já está atualizado."
+                    )
+                }
+            } catch (_: Exception) {
+                if (showToast) {
+                    _userMessage.emit("Não foi possível concluir a sincronização da Agenda agora.")
+                }
+            } finally {
+                _isCalendarSyncing.value = false
+            }
+        }
+    }
+
+    fun refreshExternalCalendarEvents(centerDateStr: String = _selectedCalendarDate.value) {
+        val ctx = getApplication<Application>()
+        if (!_hasCalendarPermission.value || !preferencesManager.showExternalEventsInCalendar.value) {
+            _externalCalendarEvents.value = emptyList()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+            val cal = Calendar.getInstance()
+            try {
+                cal.time = sdf.parse(centerDateStr) ?: Date()
+            } catch (_: Exception) {}
+            cal.set(Calendar.DAY_OF_MONTH, 1)
+            cal.add(Calendar.DAY_OF_YEAR, -7)
+            cal.set(Calendar.HOUR_OF_DAY, 0)
+            cal.set(Calendar.MINUTE, 0)
+            cal.set(Calendar.SECOND, 0)
+            val startMs = cal.timeInMillis
+
+            cal.add(Calendar.DAY_OF_YEAR, 48)
+            cal.set(Calendar.HOUR_OF_DAY, 23)
+            cal.set(Calendar.MINUTE, 59)
+            val endMs = cal.timeInMillis
+
+            val trackedIds = database.taskDao().getAllTasksSync().mapNotNull { it.calendarEventId }.toSet()
+            val events = com.example.calendar.CalendarContractSyncEngine.queryExternalEvents(
+                context = ctx,
+                startMs = startMs,
+                endMs = endMs,
+                hiddenCalendarIds = preferencesManager.hiddenExternalCalendarIds.value,
+                trackedCitraEventIds = trackedIds
+            )
+            _externalCalendarEvents.value = events
+        }
+    }
+
+    fun createAndOpenNoteFromExternalEvent(
+        event: ExternalCalendarEvent,
+        onReady: (Note) -> Unit
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val draft = com.example.util.HabitJournalNoteEngine.buildMeetingNoteFromExternalEvent(event)
+            val id = repository.insertNote(draft)
+            val saved = draft.copy(id = id)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
+            withContext(Dispatchers.Main) {
+                onReady(saved)
+            }
+        }
+    }
+
+    fun importExternalEventAsTask(
+        event: ExternalCalendarEvent,
+        category: String = "Trabalho",
+        priority: TaskPriority = TaskPriority.MEDIA
+    ) {
+        val key = "${event.eventId}_${event.instanceBeginMs}"
+        viewModelScope.launch {
+            val existing = tasks.value.firstOrNull { it.sourceExternalEventKey == key }
+            if (existing != null) {
+                _userMessage.emit("Este evento já foi convertido em tarefa.")
+                return@launch
+            }
+            val dueText = if (event.allDay) {
+                event.dateStr
+            } else {
+                "${event.dateStr} ${event.startTimeStr}"
+            }
+            repository.insertTask(
+                Task(
+                    title = event.title,
+                    category = category.ifBlank { "Trabalho" },
+                    priority = priority,
+                    dueDateText = dueText,
+                    dueDateTimestamp = event.instanceBeginMs,
+                    reminderMinutesBefore = 15,
+                    syncToCalendar = false, // Avoid re-exporting an external Google Calendar event as duplicate
+                    sourceExternalEventKey = key
+                )
+            )
+            _userMessage.emit("Evento convertido em tarefa no Citra!")
+        }
+    }
+
+    private fun registerCalendarObserverIfPermitted() {
+        val ctx = getApplication<Application>()
+        if (calendarContentObserver != null || !com.example.calendar.CalendarContractSyncEngine.hasCalendarPermissions(ctx)) {
+            return
+        }
+        try {
+            val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
+                override fun onChange(selfChange: Boolean) {
+                    calendarObserverRefreshJob?.cancel()
+                    calendarObserverRefreshJob = viewModelScope.launch(Dispatchers.IO) {
+                        delay(1200L)
+                        refreshExternalCalendarEvents(_selectedCalendarDate.value)
+                        if (preferencesManager.calendarSyncEnabled.value) {
+                            com.example.calendar.CalendarContractSyncEngine.syncAllPendingAndTrackedTasks(
+                                context = ctx,
+                                database = database,
+                                prefs = preferencesManager
+                            )
+                        }
+                    }
+                }
+            }
+            ctx.contentResolver.registerContentObserver(
+                android.provider.CalendarContract.Events.CONTENT_URI,
+                true,
+                observer
+            )
+            calendarContentObserver = observer
+        } catch (_: Exception) {}
     }
 
     // Backup & Restore
@@ -2944,6 +3291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val dbFinLinks = finDao.getAllLinksSync()
         val dbFinRates = finDao.getAllExchangeRatesSync()
         val dbFinExecutions = finDao.getAllExecutionsSync()
+        val dbHabitLogs = database.habitLogDao().getAllLogsSync()
         val prefsMap = preferencesManager.exportPreferencesMap()
 
         BackupManager.createBackupJson(
@@ -2962,7 +3310,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             noteVersions = dbNoteVersions,
             financeExchangeRates = dbFinRates,
             financeLinkExecutions = dbFinExecutions,
-            preferences = prefsMap
+            preferences = prefsMap,
+            habitLogs = dbHabitLogs
         )
     }
 
@@ -2985,7 +3334,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     financeNoteLinks = parsed.financeNoteLinks,
                     noteVersions = parsed.noteVersions,
                     financeExchangeRates = parsed.financeExchangeRates,
-                    financeLinkExecutions = parsed.financeLinkExecutions
+                    financeLinkExecutions = parsed.financeLinkExecutions,
+                    habitLogs = parsed.habitLogs
                 )
                 if (parsed.preferences.isNotEmpty()) {
                     preferencesManager.importPreferencesMap(parsed.preferences)
@@ -3084,6 +3434,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         timerJob?.cancel()
+        calendarObserverRefreshJob?.cancel()
+        calendarContentObserver?.let { observer ->
+            try {
+                getApplication<Application>().contentResolver.unregisterContentObserver(observer)
+            } catch (_: Exception) {}
+            calendarContentObserver = null
+        }
         musicPlayer.release()
     }
 

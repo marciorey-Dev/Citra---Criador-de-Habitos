@@ -27,6 +27,9 @@ interface NoteDao {
     @Query("SELECT * FROM notes WHERE isDeleted = 0 AND associatedDate = :dateStr ORDER BY isPinned DESC, updatedAt DESC")
     fun getNotesByDate(dateStr: String): Flow<List<Note>>
 
+    @Query("SELECT * FROM notes WHERE isDeleted = 0 AND associatedDate = :dateStr ORDER BY isPinned DESC, updatedAt DESC")
+    suspend fun getNotesByDateSync(dateStr: String): List<Note>
+
     @Query("SELECT * FROM notes WHERE id = :id LIMIT 1")
     suspend fun getNoteById(id: Long): Note?
 

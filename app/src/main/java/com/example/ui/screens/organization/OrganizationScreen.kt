@@ -19,6 +19,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.Habit
+import com.example.data.model.Note
 import com.example.data.model.Task
 import com.example.ui.MainViewModel
 import com.example.ui.screens.calendar.CalendarScreen
@@ -34,7 +36,9 @@ import com.example.util.squashBounceClickable
 @Composable
 fun OrganizationScreen(
     viewModel: MainViewModel,
-    onNavigateToTimerWithTask: (Task) -> Unit
+    onNavigateToTimerWithTask: (Task) -> Unit,
+    onNavigateToTimerWithHabit: (Habit) -> Unit = {},
+    onNavigateToNotesWithNote: (Note) -> Unit = {}
 ) {
     val selectedTabIndex by viewModel.organizationSubTab.collectAsState()
     val isNoteEditorOpen by viewModel.isNoteEditorOpen.collectAsState()
@@ -142,12 +146,26 @@ fun OrganizationScreen(
                         onNavigateToTimerWithTask(task)
                     }
                 )
-                1 -> HabitsSubTab(viewModel = viewModel)
+                1 -> HabitsSubTab(
+                    viewModel = viewModel,
+                    onNavigateToTimerWithHabit = { habit ->
+                        viewModel.linkHabitToPomodoro(habit)
+                        onNavigateToTimerWithHabit(habit)
+                    },
+                    onOpenJournalNote = { note ->
+                        viewModel.openNote(note)
+                        onNavigateToNotesWithNote(note)
+                    }
+                )
                 2 -> CalendarScreen(
                     viewModel = viewModel,
                     onStartPomodoroForTask = { task ->
                         viewModel.linkTaskToPomodoro(task)
                         onNavigateToTimerWithTask(task)
+                    },
+                    onStartPomodoroForHabit = { habit ->
+                        viewModel.linkHabitToPomodoro(habit)
+                        onNavigateToTimerWithHabit(habit)
                     }
                 )
             }
