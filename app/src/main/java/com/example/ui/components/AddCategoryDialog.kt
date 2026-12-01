@@ -1,21 +1,28 @@
 package com.example.ui.components
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.theme.OrangeContainer
 import com.example.ui.theme.RedAction
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AddCategoryDialog(
     onDismiss: () -> Unit,
@@ -46,62 +53,83 @@ fun AddCategoryDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Escolha ou digite um Emoji:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    "Toque no quadrado para digitar ou escolha um emoji:",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.Bold
+                )
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(58.dp)
-                            .background(OrangeContainer, CircleShape),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = OrangeContainer,
+                        border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)),
+                        modifier = Modifier.size(64.dp)
                     ) {
-                        Text(
-                            text = selectedEmoji.ifBlank { "🎯" },
-                            fontSize = 28.sp,
-                            lineHeight = 34.sp
-                        )
-                    }
-                    OutlinedTextField(
-                        value = selectedEmoji,
-                        onValueChange = { input ->
-                            if (input.isEmpty()) {
-                                selectedEmoji = ""
-                            } else {
-                                selectedEmoji = com.example.util.EmojiHelper.filterToSingleEmoji(input, fallback = "")
-                            }
-                        },
-                        label = { Text("Emoji (1 emoji)") },
-                        textStyle = LocalTextStyle.current.copy(
-                            fontSize = 20.sp,
-                            lineHeight = 28.sp
-                        ),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-
-                // Grid of suggested emojis
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    suggestedEmojis.chunked(8).forEach { row ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.fillMaxSize().padding(4.dp)
                         ) {
-                            row.forEach { emoji ->
-                                Box(
-                                    modifier = Modifier
-                                        .size(34.dp)
-                                        .background(
-                                            color = if (selectedEmoji == emoji) OrangeContainer else MaterialTheme.colorScheme.surfaceVariant,
-                                            shape = CircleShape
-                                        )
-                                        .clickable { selectedEmoji = emoji },
-                                    contentAlignment = Alignment.Center
-                                ) {
+                            BasicTextField(
+                                value = selectedEmoji,
+                                onValueChange = { input ->
+                                    selectedEmoji = if (input.isEmpty()) {
+                                        ""
+                                    } else {
+                                        com.example.util.EmojiHelper.filterToSingleEmoji(input, fallback = "")
+                                    }
+                                },
+                                singleLine = true,
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontSize = 30.sp,
+                                    lineHeight = 36.sp,
+                                    textAlign = TextAlign.Center,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("category_emoji_input"),
+                                decorationBox = { inner ->
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        if (selectedEmoji.isEmpty()) {
+                                            Text(
+                                                text = "🎯",
+                                                fontSize = 28.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f)
+                                            )
+                                        }
+                                        inner()
+                                    }
+                                }
+                            )
+                        }
+                    }
+
+                    FlowRow(
+                        modifier = Modifier.weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        suggestedEmojis.forEach { emoji ->
+                            val isSelected = selectedEmoji == emoji
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isSelected) OrangeContainer else MaterialTheme.colorScheme.surfaceVariant,
+                                border = if (isSelected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(CircleShape)
+                                    .clickable { selectedEmoji = emoji }
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
                                     Text(emoji, fontSize = 16.sp)
                                 }
                             }

@@ -65,24 +65,26 @@ fun FinanceEntryEditorDialog(
 ) {
     val context = LocalContext.current
 
-    var entryType by remember {
+    val stateKey = existingEntry?.id ?: "new_${initialType.id}_$initialDateMillis"
+
+    var entryType by remember(stateKey) {
         mutableStateOf(
             existingEntry?.let { FinanceEntryType.fromId(it.type) } ?: initialType
         )
     }
-    var name by remember { mutableStateOf(existingEntry?.name ?: "") }
-    var comment by remember { mutableStateOf(existingEntry?.comment ?: "") }
+    var name by remember(stateKey) { mutableStateOf(existingEntry?.name ?: "") }
+    var comment by remember(stateKey) { mutableStateOf(existingEntry?.comment ?: "") }
 
     // Quantity & Unit Price vs Total
-    var useQuantityMode by remember {
+    var useQuantityMode by remember(stateKey) {
         mutableStateOf(existingEntry?.unitPriceMinor != null)
     }
-    var totalAmountText by remember {
+    var totalAmountText by remember(stateKey) {
         mutableStateOf(
             existingEntry?.let { formatMinorUnitsForInput(it.totalAmountMinor) } ?: ""
         )
     }
-    var quantityText by remember {
+    var quantityText by remember(stateKey) {
         mutableStateOf(
             existingEntry?.let {
                 if (it.quantity % 1.0 == 0.0) it.quantity.toInt().toString()
@@ -90,8 +92,8 @@ fun FinanceEntryEditorDialog(
             } ?: "1"
         )
     }
-    var unitText by remember { mutableStateOf(existingEntry?.unit ?: "") }
-    var unitPriceText by remember {
+    var unitText by remember(stateKey) { mutableStateOf(existingEntry?.unit ?: "") }
+    var unitPriceText by remember(stateKey) {
         mutableStateOf(
             existingEntry?.unitPriceMinor?.let { formatMinorUnitsForInput(it) } ?: ""
         )
@@ -100,7 +102,7 @@ fun FinanceEntryEditorDialog(
     val filteredCategories = remember(categories, entryType) {
         categories.filter { it.type == entryType.id }
     }
-    var selectedCategoryId by remember(filteredCategories) {
+    var selectedCategoryId by remember(stateKey, filteredCategories) {
         mutableStateOf(
             existingEntry?.categoryId?.takeIf { id -> filteredCategories.any { it.id == id } }
                 ?: filteredCategories.firstOrNull()?.id
@@ -108,10 +110,10 @@ fun FinanceEntryEditorDialog(
         )
     }
 
-    var dateMillis by remember { mutableLongStateOf(existingEntry?.dateMillis ?: initialDateMillis) }
+    var dateMillis by remember(stateKey) { mutableLongStateOf(existingEntry?.dateMillis ?: initialDateMillis) }
     var showDatePicker by remember { mutableStateOf(false) }
 
-    var selectedCurrency by remember {
+    var selectedCurrency by remember(stateKey) {
         mutableStateOf(
             FinanceCurrency.fromCode(existingEntry?.currencyCode ?: defaultCurrencyCode)
         )
@@ -119,16 +121,16 @@ fun FinanceEntryEditorDialog(
     var currencyExpanded by remember { mutableStateOf(false) }
 
     val defaultWalletName = remember(wallets) { wallets.firstOrNull()?.name ?: "Carteira Principal" }
-    var walletName by remember { mutableStateOf(existingEntry?.walletName ?: defaultWalletName) }
-    var isPlanned by remember { mutableStateOf(existingEntry?.isPlanned ?: initialIsPlanned) }
-    var priority by remember {
+    var walletName by remember(stateKey) { mutableStateOf(existingEntry?.walletName ?: defaultWalletName) }
+    var isPlanned by remember(stateKey) { mutableStateOf(existingEntry?.isPlanned ?: initialIsPlanned) }
+    var priority by remember(stateKey) {
         mutableStateOf(
             existingEntry?.let { FinancePriority.fromId(it.priority) } ?: FinancePriority.MANDATORY
         )
     }
 
     var tagInput by remember { mutableStateOf("") }
-    var tags by remember {
+    var tags by remember(stateKey) {
         mutableStateOf(
             existingEntry?.tagsCsv
                 ?.split(",")
@@ -138,7 +140,7 @@ fun FinanceEntryEditorDialog(
         )
     }
 
-    var attachmentUri by remember { mutableStateOf(existingEntry?.attachmentUri) }
+    var attachmentUri by remember(stateKey) { mutableStateOf(existingEntry?.attachmentUri) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     var showManageCategories by remember { mutableStateOf(false) }
 
@@ -155,7 +157,7 @@ fun FinanceEntryEditorDialog(
                 !existingEntry.walletName.equals(defaultWalletName, ignoreCase = true)
             ))
     }
-    var showMoreOptions by remember { mutableStateOf(hasAdvancedData) }
+    var showMoreOptions by remember(stateKey) { mutableStateOf(hasAdvancedData) }
 
     val photoPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -318,66 +320,51 @@ fun FinanceEntryEditorDialog(
                                 }
                             }
 
-                            if (!useQuantityMode) {
-                                OutlinedTextField(
-                                    value = totalAmountText,
-                                    onValueChange = {
-                                        totalAmountText = it
-                                        errorMsg = null
-                                    },
-                                    placeholder = {
-                                        Text(
-                                            text = "0,00",
-                                            fontSize = 24.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Text(
-                                            text = selectedCurrency.symbol,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = typeAccentColor
-                                        )
-                                    },
-                                    textStyle = LocalTextStyle.current.copy(
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("finance_entry_total_input")
-                                )
+                            val displayedValueText = if (useQuantityMode) {
+                                computedTotalMinor?.let { formatMinorUnitsForInput(it) } ?: totalAmountText
                             } else {
-                                OutlinedTextField(
-                                    value = computedTotalMinor?.let { formatMinorUnitsForInput(it) } ?: "0",
-                                    onValueChange = {},
-                                    readOnly = true,
-                                    supportingText = {
-                                        Text("Calculado por Quantidade × Unitário em Mais opções")
-                                    },
-                                    leadingIcon = {
-                                        Text(
-                                            text = selectedCurrency.symbol,
-                                            fontSize = 18.sp,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            color = typeAccentColor
-                                        )
-                                    },
-                                    textStyle = LocalTextStyle.current.copy(
-                                        fontSize = 24.sp,
-                                        fontWeight = FontWeight.ExtraBold
-                                    ),
-                                    singleLine = true,
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("finance_entry_total_input")
-                                )
+                                totalAmountText
                             }
+
+                            OutlinedTextField(
+                                value = displayedValueText,
+                                onValueChange = { newText ->
+                                    if (useQuantityMode) {
+                                        useQuantityMode = false
+                                        unitPriceText = ""
+                                    }
+                                    totalAmountText = newText
+                                    errorMsg = null
+                                },
+                                placeholder = {
+                                    Text(
+                                        text = "0,00",
+                                        fontSize = 24.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                },
+                                supportingText = if (useQuantityMode) {
+                                    { Text("Calculado por Qtd. × Unit. (digite aqui para editar direto)") }
+                                } else null,
+                                leadingIcon = {
+                                    Text(
+                                        text = selectedCurrency.symbol,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = typeAccentColor
+                                    )
+                                },
+                                textStyle = LocalTextStyle.current.copy(
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.ExtraBold
+                                ),
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("finance_entry_total_input")
+                            )
                         }
                     }
 
@@ -532,7 +519,15 @@ fun FinanceEntryEditorDialog(
                                     )
                                     FilterChip(
                                         selected = useQuantityMode,
-                                        onClick = { useQuantityMode = !useQuantityMode },
+                                        onClick = {
+                                            val nextMode = !useQuantityMode
+                                            if (nextMode && unitPriceText.isBlank() && totalAmountText.isNotBlank()) {
+                                                unitPriceText = totalAmountText
+                                            } else if (!nextMode && computedTotalMinor != null) {
+                                                totalAmountText = formatMinorUnitsForInput(computedTotalMinor)
+                                            }
+                                            useQuantityMode = nextMode
+                                        },
                                         label = { Text("Quantidade × Unitário", fontSize = 12.sp) },
                                         leadingIcon = {
                                             Icon(
@@ -912,13 +907,17 @@ fun FinanceEntryEditorDialog(
     }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = dateMillis)
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = localMillisToDatePickerUtcMillis(dateMillis)
+        )
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        datePickerState.selectedDateMillis?.let { dateMillis = it }
+                        datePickerState.selectedDateMillis?.let { utcMillis ->
+                            dateMillis = datePickerUtcMillisToLocalMillis(utcMillis, dateMillis)
+                        }
                         showDatePicker = false
                     }
                 ) {
@@ -1102,6 +1101,7 @@ fun ManageFinanceCategoriesDialog(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditFinanceCategoryDialog(
     entryType: FinanceEntryType,
@@ -1109,9 +1109,9 @@ private fun EditFinanceCategoryDialog(
     onDismiss: () -> Unit,
     onSave: (FinanceCategory) -> Unit
 ) {
-    var catName by remember { mutableStateOf(existing?.name ?: "") }
-    var selectedIcon by remember { mutableStateOf(existing?.iconName ?: "shopping_cart") }
-    var selectedColor by remember { mutableStateOf(existing?.colorHex ?: 0xFFFF8B1F) }
+    var catName by remember(existing?.id) { mutableStateOf(existing?.name ?: "") }
+    var selectedIcon by remember(existing?.id) { mutableStateOf(existing?.iconName ?: "shopping_cart") }
+    var selectedColor by remember(existing?.id) { mutableStateOf(existing?.colorHex ?: 0xFFFF8B1F) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -1122,7 +1122,12 @@ private fun EditFinanceCategoryDialog(
             )
         },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
                 OutlinedTextField(
                     value = catName,
                     onValueChange = { catName = it },
@@ -1132,13 +1137,21 @@ private fun EditFinanceCategoryDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                Text("Ícone", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(FinanceCategoryIcons.availableIcons) { (iconKey, iconVec) ->
+                Text(
+                    text = "Ícone (${FinanceCategoryIcons.availableIcons.size})",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FinanceCategoryIcons.availableIcons.forEach { (iconKey, iconVec) ->
                         val selected = selectedIcon == iconKey
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(42.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (selected) Color(selectedColor).copy(alpha = 0.22f)
@@ -1162,13 +1175,21 @@ private fun EditFinanceCategoryDialog(
                     }
                 }
 
-                Text("Cor", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    items(FinanceCategoryIcons.availableColors) { colorHex ->
+                Text(
+                    text = "Cor (${FinanceCategoryIcons.availableColors.size})",
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    FinanceCategoryIcons.availableColors.forEach { colorHex ->
                         val selected = selectedColor == colorHex
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(34.dp)
                                 .clip(CircleShape)
                                 .background(Color(colorHex))
                                 .border(

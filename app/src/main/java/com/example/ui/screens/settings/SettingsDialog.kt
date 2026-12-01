@@ -2,8 +2,10 @@ package com.example.ui.screens.settings
 
 import android.Manifest
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -21,26 +24,47 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import com.example.data.local.NotificationSettings
+import com.example.data.local.ProfileDefaultsResolver
+import com.example.data.local.WelcomePhraseCategory
+import com.example.data.model.FinanceCurrency
+import com.example.notifications.NotificationHelper
 import com.example.ui.MainViewModel
 import com.example.ui.components.AbsoluteClockDiagnosticsCard
+import com.example.ui.screens.finances.EraseFinanceDataDoubleConfirmDialog
+import com.example.ui.screens.finances.FinanceFirstTimeWizardDialog
+import com.example.ui.screens.finances.FinanceLockSettingsDialog
+import com.example.ui.screens.finances.SearchableCurrencyPickerDialog
+import com.example.ui.screens.welcome.ProfileQuestionnaireDialog
+import com.example.ui.theme.RedAction
 import com.example.ui.theme.ThemeAccent
 import com.example.util.AmbientBreakMusicManager
 import com.example.util.SoundEffectsManager
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsDialog(
     viewModel: MainViewModel,
     onDismiss: () -> Unit
 ) {
+    SettingsScreen(viewModel = viewModel, onDismiss = onDismiss)
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    onDismiss: () -> Unit
+) {
+    BackHandler(onBack = onDismiss)
+
     val context = LocalContext.current
     val currentAccent by viewModel.themeAccent.collectAsState()
     val defaultTab by viewModel.defaultStartTab.collectAsState()
@@ -117,7 +141,7 @@ fun SettingsDialog(
             add("HOME" to "Início")
             add("TIMER" to "Timer")
             add("ORGANIZATION" to "Tarefas & Hábitos")
-            add("NOTES" to "Notas & Anotações")
+            add("NOTES" to "Notas")
             if (financesEnabled) {
                 add("FINANCES" to "Finanças")
             }
@@ -126,75 +150,91 @@ fun SettingsDialog(
         }
     }
 
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(20.dp)
-            ) {
-                // Header
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Settings,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
+    Scaffold(
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag("settings_screen"),
+        containerColor = MaterialTheme.colorScheme.background,
+        contentWindowInsets = WindowInsets.safeDrawing,
+        topBar = {
+            TopAppBar(
+                title = {
+                    Column {
                         Text(
                             text = "Configurações",
-                            style = MaterialTheme.typography.titleLarge,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            fontSize = 20.sp
+                        )
+                        Text(
+                            text = "Preferências do sistema e módulos",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-
+                },
+                navigationIcon = {
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Fechar")
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Voltar"
+                        )
+                    }
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.surface
+                )
+            )
+        },
+        bottomBar = {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+                shadowElevation = 6.dp
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            viewModel.updateNotificationSettings(tempNotificationSettings)
+                            onDismiss()
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("save_settings_btn"),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Salvar Configurações", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                     }
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Scrollable content
-                LazyColumn(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    // 1. APARÊNCIA & CORES TEMA
-                    item {
-                        Text(
-                            text = "Aparência & Cores do Tema",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Theme Mode Selector
+            }
+        }
+    ) { innerPadding ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp)
+        ) {
+            // ==================== 1. APARÊNCIA & INÍCIO ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.Palette,
+                    title = "Aparência & Início"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Tema do sistema", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -202,226 +242,96 @@ fun SettingsDialog(
                             FilterChip(
                                 selected = isDarkTheme == false,
                                 onClick = { viewModel.setThemeMode(false) },
-                                label = { Text("Claro") },
-                                leadingIcon = { Icon(Icons.Default.LightMode, null, modifier = Modifier.size(16.dp)) }
+                                label = { Text("Claro", fontSize = 12.sp) },
+                                leadingIcon = { Icon(Icons.Default.LightMode, null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f)
                             )
                             FilterChip(
                                 selected = isDarkTheme == true,
                                 onClick = { viewModel.setThemeMode(true) },
-                                label = { Text("Escuro") },
-                                leadingIcon = { Icon(Icons.Default.DarkMode, null, modifier = Modifier.size(16.dp)) }
+                                label = { Text("Escuro", fontSize = 12.sp) },
+                                leadingIcon = { Icon(Icons.Default.DarkMode, null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f)
                             )
                             FilterChip(
                                 selected = isDarkTheme == null,
                                 onClick = { viewModel.setThemeMode(null) },
-                                label = { Text("Sistema") },
-                                leadingIcon = { Icon(Icons.Default.BrightnessAuto, null, modifier = Modifier.size(16.dp)) }
+                                label = { Text("Sistema", fontSize = 12.sp) },
+                                leadingIcon = { Icon(Icons.Default.BrightnessAuto, null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f)
                             )
                         }
 
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Cor predominante do aplicativo:",
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text("Cor de destaque", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            TextButton(
+                                onClick = { showAllColorsDialog = true },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text("Ver todas (30)", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
 
                         LazyRow(
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            // First 10 theme colors
                             items(ThemeAccent.entries.take(10)) { accent ->
                                 val isSelected = selectedAccent == accent
                                 Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = if (isSelected) accent.container else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isSelected) accent.container else MaterialTheme.colorScheme.surfaceContainerHigh,
                                     modifier = Modifier
+                                        .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             selectedAccent = accent
                                             viewModel.setThemeAccent(accent)
                                         }
                                         .border(
-                                            width = if (isSelected) 2.dp else 1.dp,
+                                            width = if (isSelected) 1.5.dp else 0.dp,
                                             color = if (isSelected) accent.primary else Color.Transparent,
-                                            shape = RoundedCornerShape(14.dp)
+                                            shape = RoundedCornerShape(12.dp)
                                         )
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Box(
                                             modifier = Modifier
-                                                .size(18.dp)
+                                                .size(14.dp)
                                                 .background(accent.primary, CircleShape)
                                         )
-                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
                                         Text(
                                             text = accent.displayName,
                                             fontSize = 12.sp,
-                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
                                             color = if (isSelected) accent.onContainer else MaterialTheme.colorScheme.onSurface
                                         )
                                     }
                                 }
                             }
-
-                            // '+' Button styled with the current color to open full 30-color palette
-                            item {
-                                Surface(
-                                    shape = RoundedCornerShape(14.dp),
-                                    color = selectedAccent.container,
-                                    modifier = Modifier
-                                        .clickable { showAllColorsDialog = true }
-                                        .border(
-                                            width = 1.5.dp,
-                                            color = selectedAccent.primary,
-                                            shape = RoundedCornerShape(14.dp)
-                                        )
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Add,
-                                            contentDescription = "Mais cores",
-                                            tint = selectedAccent.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text(
-                                            text = "Mais Cores (30)",
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = selectedAccent.onContainer
-                                        )
-                                    }
-                                }
-                            }
                         }
 
-                        Spacer(modifier = Modifier.height(14.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                        // Daily Random Color Toggle (at 00h)
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { viewModel.setDailyRandomColor(!dailyRandomColor) }
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    modifier = Modifier.weight(1f),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .background(selectedAccent.container, CircleShape),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.Casino,
-                                            contentDescription = null,
-                                            tint = selectedAccent.primary,
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(10.dp))
-                                    Column {
-                                        Text(
-                                            text = "Trocar cor aleatoriamente às 00h",
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                        Text(
-                                            text = "Alterna a cada dia entre as 30 cores do app",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-                                Switch(
-                                    checked = dailyRandomColor,
-                                    onCheckedChange = { viewModel.setDailyRandomColor(it) }
-                                )
-                            }
-                        }
-
-
-
-                        Spacer(modifier = Modifier.height(10.dp))
-
-                        // Resetar Mascotes Citra do Timer
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Mascotes Citra no Timer",
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                    Text(
-                                        text = "Limpar os mascotes acumulados na tela do Timer",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                FilledTonalButton(
-                                    onClick = {
-                                        viewModel.clearTimerCitraBalls()
-                                        android.widget.Toast.makeText(context, "Mascotes do Timer resetados!", android.widget.Toast.LENGTH_SHORT).show()
-                                    },
-                                    shape = RoundedCornerShape(10.dp),
-                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Resetar", fontSize = 12.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    // 2. ABA INICIAL PADRÃO
-                    item {
-                        Text(
-                            text = "Aba Inicial ao Abrir",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                        SettingsSwitchRow(
+                            title = "Cor aleatória diária",
+                            subtitle = "Alterna automaticamente às 00h",
+                            checked = dailyRandomColor,
+                            onCheckedChange = { viewModel.setDailyRandomColor(it) }
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Text(
-                            text = "Escolha qual tela o aplicativo abre por padrão:",
-                            fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
 
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Text("Tela inicial ao abrir", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
@@ -443,104 +353,45 @@ fun SettingsDialog(
                             }
                         }
                     }
+                }
+            }
 
-                    // 3. TELA DO TIMER & COMPORTAMENTO
-                    item {
-                        Text(
-                            text = "Temporizador Arancia",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Manter tela ligada no Timer",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 14.sp
-                                    )
-                                    Text(
-                                        text = "Impede que o dispositivo apague a tela durante a contagem de foco",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                }
-                                Switch(
-                                    checked = screenOnState,
-                                    onCheckedChange = {
-                                        screenOnState = it
-                                        viewModel.setKeepScreenOn(it)
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    // 4. CENTRAL DE NOTIFICAÇÕES & SONS
-                    item {
-                        Text(
-                            text = "Central de Notificações & Sons",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-
-                        // Sound Pickers (Predefinidos ou Escolha de Áudio do Aparelho)
-                        NotificationSoundSelector(
-                            label = "Som da Notificação de Tarefas",
-                            currentSound = tempNotificationSettings.taskSound,
-                            customUri = tempNotificationSettings.taskSoundUri,
-                            soundOptions = soundOptions,
-                            onSoundSelected = {
-                                val matched = SoundEffectsManager.allSounds.firstOrNull { s -> s.name == it || s.id == it }
-                                val id = matched?.id ?: it
-                                tempNotificationSettings = tempNotificationSettings.copy(taskSound = id, taskSoundUri = "")
-                            },
-                            onCustomAudioSelected = {
-                                tempNotificationSettings = tempNotificationSettings.copy(taskSoundUri = it, taskSound = "Personalizado")
-                            },
-                            onClearCustomAudio = {
-                                tempNotificationSettings = tempNotificationSettings.copy(taskSoundUri = "", taskSound = SoundEffectsManager.DEFAULT_TASK_SOUND_ID)
+            // ==================== 2. TIMER ARANCIA ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.Timer,
+                    title = "Timer Arancia"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Manter tela ativa no Timer",
+                            subtitle = "Evita bloqueio durante o foco",
+                            checked = screenOnState,
+                            onCheckedChange = {
+                                screenOnState = it
+                                viewModel.setKeepScreenOn(it)
                             }
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                        NotificationSoundSelector(
-                            label = "Som da Notificação de Hábitos",
-                            currentSound = tempNotificationSettings.habitSound,
-                            customUri = tempNotificationSettings.habitSoundUri,
-                            soundOptions = soundOptions,
-                            onSoundSelected = {
-                                val matched = SoundEffectsManager.allSounds.firstOrNull { s -> s.name == it || s.id == it }
-                                val id = matched?.id ?: it
-                                tempNotificationSettings = tempNotificationSettings.copy(habitSound = id, habitSoundUri = "")
-                            },
-                            onCustomAudioSelected = {
-                                tempNotificationSettings = tempNotificationSettings.copy(habitSoundUri = it, habitSound = "Personalizado")
-                            },
-                            onClearCustomAudio = {
-                                tempNotificationSettings = tempNotificationSettings.copy(habitSoundUri = "", habitSound = SoundEffectsManager.DEFAULT_HABIT_SOUND_ID)
+                        SettingsSwitchRow(
+                            title = "Alarme em tela cheia ao terminar",
+                            subtitle = "Toque contínuo ao concluir sessão ou pausa",
+                            checked = tempNotificationSettings.pomodoroDisruptiveAlarm,
+                            onCheckedChange = {
+                                tempNotificationSettings = tempNotificationSettings.copy(pomodoroDisruptiveAlarm = it)
                             }
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
                         NotificationSoundSelector(
-                            label = "Som de Término do Arancia",
+                            label = "Som de término do Timer",
                             currentSound = tempNotificationSettings.pomodoroSound,
                             customUri = tempNotificationSettings.pomodoroSoundUri,
                             soundOptions = soundOptions,
@@ -557,328 +408,205 @@ fun SettingsDialog(
                             }
                         )
 
-                        Spacer(modifier = Modifier.height(12.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                        // Música Ambiente de Pausa e Fundo
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        ) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.MusicNote, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Música Ambiente de Pausa e Fundo 🎵", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                                        Text(
-                                            "Trilha analógica suave para momentos de descanso ou foco contínuo",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                }
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Tocar contínuo em segundo plano", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text("Mantém o áudio ambiente ativo enquanto usa o aplicativo", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(
-                                        checked = tempNotificationSettings.ambientBreakMusicInApp,
-                                        onCheckedChange = { enabled ->
-                                            tempNotificationSettings = tempNotificationSettings.copy(ambientBreakMusicInApp = enabled)
-                                            AmbientBreakMusicManager.setAlwaysPlayingInApp(context, enabled)
-                                        }
-                                    )
-                                }
-
-                                Column {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Volume do Áudio Ambiente", fontSize = 12.sp, fontWeight = FontWeight.Medium)
-                                        Text("${(tempNotificationSettings.ambientMusicVolume * 100).toInt()}%", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                                    }
-                                    Slider(
-                                        value = tempNotificationSettings.ambientMusicVolume,
-                                        onValueChange = { vol ->
-                                            tempNotificationSettings = tempNotificationSettings.copy(ambientMusicVolume = vol)
-                                            AmbientBreakMusicManager.setVolume(vol)
-                                        },
-                                        valueRange = 0f..1f,
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
+                        SettingsSwitchRow(
+                            title = "Áudio ambiente contínuo",
+                            subtitle = "Música suave de fundo no app",
+                            checked = tempNotificationSettings.ambientBreakMusicInApp,
+                            onCheckedChange = { enabled ->
+                                tempNotificationSettings = tempNotificationSettings.copy(ambientBreakMusicInApp = enabled)
+                                AmbientBreakMusicManager.setAlwaysPlayingInApp(context, enabled)
                             }
-                        }
-
-                        Spacer(modifier = Modifier.height(12.dp))
-
-                        // Toggles
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f))
-                        ) {
-                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Vibração ao Notificar", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text("Vibra o aparelho junto aos alertas sonoros", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(
-                                        checked = tempNotificationSettings.vibrate,
-                                        onCheckedChange = {
-                                            tempNotificationSettings = tempNotificationSettings.copy(vibrate = it)
-                                        }
-                                    )
-                                }
-
-                                Divider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Alertas na Tela (Banner)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text("Exibe banner flutuante heads-up com alta prioridade", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(
-                                        checked = tempNotificationSettings.headsUpBanner,
-                                        onCheckedChange = {
-                                            tempNotificationSettings = tempNotificationSettings.copy(headsUpBanner = it)
-                                        }
-                                    )
-                                }
-
-                                Divider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Avisar ao Desbloquear Conquistas", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text("Receba notificação celebrando novos marcos alcançados", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(
-                                        checked = tempNotificationSettings.notifyAchievements,
-                                        onCheckedChange = {
-                                            tempNotificationSettings = tempNotificationSettings.copy(notifyAchievements = it)
-                                        }
-                                    )
-                                }
-
-                                Divider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Tocar independente do estado do celular", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text("Permite tocar som mesmo com o celular em modo silencioso ou vibração. Desativado por padrão para respeitar o aparelho.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(
-                                        checked = tempNotificationSettings.overrideSilentMode,
-                                        onCheckedChange = {
-                                             tempNotificationSettings = tempNotificationSettings.copy(overrideSilentMode = it)
-                                        }
-                                    )
-                                }
-
-                                Divider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Toque de sessão perturbador (Arancia)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text("Ao finalizar uma sessão ou pausa, dispara alarme em tela cheia com toque contínuo mesmo com o app aberto.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    }
-                                    Switch(
-                                        checked = tempNotificationSettings.pomodoroDisruptiveAlarm,
-                                        onCheckedChange = {
-                                            tempNotificationSettings = tempNotificationSettings.copy(pomodoroDisruptiveAlarm = it)
-                                        }
-                                    )
-                                }
-
-                                Divider(modifier = Modifier.padding(vertical = 6.dp), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = "Alerta padrão ao criar tarefas",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.sp
-                                    )
-                                    Text(
-                                        text = "Define se novas tarefas nascem como aviso discreto, alarme normal ou tarefa perturbadora.",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        val alertModes = listOf(
-                                            com.example.data.local.ProfileDefaultsResolver.TASK_ALERT_NOTIFICATION to "Notificação",
-                                            com.example.data.local.ProfileDefaultsResolver.TASK_ALERT_ALARM to "Alarme",
-                                            com.example.data.local.ProfileDefaultsResolver.TASK_ALERT_DISRUPTIVE to "Perturbadora"
-                                        )
-                                        alertModes.forEach { (modeKey, modeLabel) ->
-                                            val isSel = defaultTaskAlertMode == modeKey
-                                            Surface(
-                                                shape = RoundedCornerShape(12.dp),
-                                                color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
-                                                modifier = Modifier
-                                                    .weight(1f)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable { viewModel.setDefaultTaskAlertMode(modeKey) }
-                                                    .testTag("settings_task_alert_$modeKey")
-                                            ) {
-                                                Box(
-                                                    contentAlignment = Alignment.Center,
-                                                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
-                                                ) {
-                                                    Text(
-                                                        text = modeLabel,
-                                                        fontSize = 11.sp,
-                                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                                                        color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 5. PERSISTÊNCIA & PRIORIDADE DE ALARMES
-                    item {
-                        Text(
-                            text = "Persistência & Prioridade de Alarmes",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
                         )
-                        Spacer(modifier = Modifier.height(8.dp))
 
-                        AbsoluteClockDiagnosticsCard()
-                    }
-
-                    // 6. NOTAS & ANOTAÇÕES (MODO PADRÃO DE ABERTURA)
-                    item {
-                        Text(
-                            text = "Notas & Anotações",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        Column {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
+                                Text("Volume ambiente", fontSize = 12.5.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    text = "Modo padrão ao abrir notas",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp
+                                    "${(tempNotificationSettings.ambientMusicVolume * 100).toInt()}%",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary
                                 )
+                            }
+                            Slider(
+                                value = tempNotificationSettings.ambientMusicVolume,
+                                onValueChange = { vol ->
+                                    tempNotificationSettings = tempNotificationSettings.copy(ambientMusicVolume = vol)
+                                    AmbientBreakMusicManager.setVolume(vol)
+                                },
+                                valueRange = 0f..1f,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Mascotes do Timer", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
                                 Text(
-                                    text = "Escolha como as anotações são abertas por padrão ao selecioná-las na lista ou calendário.",
+                                    "Limpar mascotes acumulados",
                                     fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    viewModel.clearTimerCitraBalls()
+                                    android.widget.Toast.makeText(context, "Mascotes resetados", android.widget.Toast.LENGTH_SHORT).show()
+                                },
+                                shape = RoundedCornerShape(10.dp),
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                            ) {
+                                Text("Resetar", fontSize = 12.sp)
+                            }
+                        }
+                    }
+                }
+            }
 
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    val isReading = defaultNoteOpenMode == "READING"
+            // ==================== 3. NOTIFICAÇÕES & SONS ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.Notifications,
+                    title = "Notificações & Sons"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        NotificationSoundSelector(
+                            label = "Som de Tarefas",
+                            currentSound = tempNotificationSettings.taskSound,
+                            customUri = tempNotificationSettings.taskSoundUri,
+                            soundOptions = soundOptions,
+                            onSoundSelected = {
+                                val matched = SoundEffectsManager.allSounds.firstOrNull { s -> s.name == it || s.id == it }
+                                val id = matched?.id ?: it
+                                tempNotificationSettings = tempNotificationSettings.copy(taskSound = id, taskSoundUri = "")
+                            },
+                            onCustomAudioSelected = {
+                                tempNotificationSettings = tempNotificationSettings.copy(taskSoundUri = it, taskSound = "Personalizado")
+                            },
+                            onClearCustomAudio = {
+                                tempNotificationSettings = tempNotificationSettings.copy(taskSoundUri = "", taskSound = SoundEffectsManager.DEFAULT_TASK_SOUND_ID)
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        NotificationSoundSelector(
+                            label = "Som de Hábitos",
+                            currentSound = tempNotificationSettings.habitSound,
+                            customUri = tempNotificationSettings.habitSoundUri,
+                            soundOptions = soundOptions,
+                            onSoundSelected = {
+                                val matched = SoundEffectsManager.allSounds.firstOrNull { s -> s.name == it || s.id == it }
+                                val id = matched?.id ?: it
+                                tempNotificationSettings = tempNotificationSettings.copy(habitSound = id, habitSoundUri = "")
+                            },
+                            onCustomAudioSelected = {
+                                tempNotificationSettings = tempNotificationSettings.copy(habitSoundUri = it, habitSound = "Personalizado")
+                            },
+                            onClearCustomAudio = {
+                                tempNotificationSettings = tempNotificationSettings.copy(habitSoundUri = "", habitSound = SoundEffectsManager.DEFAULT_HABIT_SOUND_ID)
+                            }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        SettingsSwitchRow(
+                            title = "Vibração",
+                            subtitle = "Vibrar junto aos alertas",
+                            checked = tempNotificationSettings.vibrate,
+                            onCheckedChange = { tempNotificationSettings = tempNotificationSettings.copy(vibrate = it) }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        SettingsSwitchRow(
+                            title = "Banner na tela",
+                            subtitle = "Notificações heads-up prioritárias",
+                            checked = tempNotificationSettings.headsUpBanner,
+                            onCheckedChange = { tempNotificationSettings = tempNotificationSettings.copy(headsUpBanner = it) }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        SettingsSwitchRow(
+                            title = "Conquistas",
+                            subtitle = "Avisar ao desbloquear marcos",
+                            checked = tempNotificationSettings.notifyAchievements,
+                            onCheckedChange = { tempNotificationSettings = tempNotificationSettings.copy(notifyAchievements = it) }
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        SettingsSwitchRow(
+                            title = "Ignorar modo silencioso",
+                            subtitle = "Tocar mesmo no silencioso ou vibração",
+                            checked = tempNotificationSettings.overrideSilentMode,
+                            onCheckedChange = { tempNotificationSettings = tempNotificationSettings.copy(overrideSilentMode = it) }
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(10.dp))
+                AbsoluteClockDiagnosticsCard()
+            }
+
+            // ==================== 4. TAREFAS & GOOGLE AGENDA ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.EventAvailable,
+                    title = "Tarefas & Google Agenda"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Alerta padrão ao criar tarefas", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val alertModes = listOf(
+                                    ProfileDefaultsResolver.TASK_ALERT_NOTIFICATION to "Notificação",
+                                    ProfileDefaultsResolver.TASK_ALERT_ALARM to "Alarme",
+                                    ProfileDefaultsResolver.TASK_ALERT_DISRUPTIVE to "Perturbadora"
+                                )
+                                alertModes.forEach { (modeKey, modeLabel) ->
+                                    val isSel = defaultTaskAlertMode == modeKey
                                     Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (!isReading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceContainerHigh,
                                         modifier = Modifier
                                             .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { viewModel.setDefaultNoteOpenMode("EDIT") }
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { viewModel.setDefaultTaskAlertMode(modeKey) }
+                                            .testTag("settings_task_alert_$modeKey")
                                     ) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
+                                        Box(
+                                            contentAlignment = Alignment.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 4.dp)
                                         ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Edit,
-                                                contentDescription = null,
-                                                tint = if (!isReading) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
                                             Text(
-                                                text = "Modo Edição",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = if (!isReading) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    Surface(
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = if (isReading) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .clip(RoundedCornerShape(14.dp))
-                                            .clickable { viewModel.setDefaultNoteOpenMode("READING") }
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(vertical = 10.dp, horizontal = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.MenuBook,
-                                                contentDescription = null,
-                                                tint = if (isReading) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Modo Leitura",
-                                                fontWeight = FontWeight.Bold,
-                                                fontSize = 12.sp,
-                                                color = if (isReading) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                                                text = modeLabel,
+                                                fontSize = 11.5.sp,
+                                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                                                color = if (isSel) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                             )
                                         }
                                     }
@@ -886,563 +614,404 @@ fun SettingsDialog(
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
 
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
+                        if (!hasCalendarPermission) {
+                            Text(
+                                text = "Google Agenda desconectado",
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.5.sp
+                            )
+                            Text(
+                                text = "Sincronize tarefas com prazo e exiba seus eventos no Citra.",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = {
+                                    calendarPermissionLauncher.launch(
+                                        arrayOf(
+                                            Manifest.permission.READ_CALENDAR,
+                                            Manifest.permission.WRITE_CALENDAR
+                                        )
+                                    )
+                                },
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_connect_google_calendar_btn"),
+                                shape = RoundedCornerShape(12.dp)
                             ) {
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = "Fixar barra de ferramentas",
-                                        fontWeight = FontWeight.SemiBold,
-                                        fontSize = 13.5.sp
-                                    )
-                                    Text(
-                                        text = "Mantém a barra de edição fixa no topo ao rolar a nota",
-                                        fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Conectar Google Agenda", fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            SettingsSwitchRow(
+                                title = "Sincronizar tarefas com prazo",
+                                subtitle = "Envia tarefas agendadas para a agenda",
+                                checked = calendarSyncEnabled,
+                                onCheckedChange = { viewModel.setCalendarSyncEnabled(it) },
+                                switchModifier = Modifier.testTag("settings_calendar_sync_switch")
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            SettingsSwitchRow(
+                                title = "Exibir eventos no Calendário",
+                                subtitle = "Mostra compromissos externos no Citra",
+                                checked = showExternalEventsInCalendar,
+                                onCheckedChange = { viewModel.setShowExternalEventsInCalendar(it) },
+                                switchModifier = Modifier.testTag("settings_show_external_events_switch")
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            SettingsSwitchRow(
+                                title = "Marcar concluídas com [✓]",
+                                subtitle = "Atualiza título do evento ao concluir",
+                                checked = calendarMarkCompletedInTitle,
+                                onCheckedChange = { viewModel.setCalendarMarkCompletedInTitle(it) },
+                                switchModifier = Modifier.testTag("settings_calendar_mark_completed_switch")
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            Text("Duração padrão dos eventos", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(listOf(15, 30, 45, 60)) { mins ->
+                                    FilterChip(
+                                        selected = calendarDefaultDurationMinutes == mins,
+                                        onClick = { viewModel.setCalendarDefaultDurationMinutes(mins) },
+                                        label = { Text("$mins min", fontSize = 12.sp) }
                                     )
                                 }
-                                Switch(
-                                    checked = stickyNoteToolbar,
-                                    onCheckedChange = { viewModel.setStickyNoteToolbar(it) },
-                                    modifier = Modifier.testTag("settings_sticky_toolbar_switch")
-                                )
                             }
-                        }
-                    }
 
-                    // 6.5 INTEGRAÇÃO COM GOOGLE AGENDA
-                    item {
-                        Text(
-                            text = "Integração com Google Agenda",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-                            ),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                if (!hasCalendarPermission) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.EventAvailable,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp)
+                            val writableCalendars = remember(deviceCalendars) {
+                                deviceCalendars.filter { it.isWritable }.ifEmpty { deviceCalendars }
+                            }
+                            if (writableCalendars.isNotEmpty()) {
+                                Text("Agenda de destino", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    item {
+                                        FilterChip(
+                                            selected = targetCalendarId == null,
+                                            onClick = { viewModel.setTargetCalendarId(null) },
+                                            label = { Text("Principal", fontSize = 11.5.sp) }
                                         )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = "Permissão de Calendário necessária",
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 13.5.sp
-                                            )
-                                            Text(
-                                                text = "Permite enviar tarefas com prazo para a Agenda do aparelho e exibir seus compromissos no Citra.",
-                                                fontSize = 11.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
                                     }
-                                    Button(
-                                        onClick = {
-                                            calendarPermissionLauncher.launch(
-                                                arrayOf(
-                                                    Manifest.permission.READ_CALENDAR,
-                                                    Manifest.permission.WRITE_CALENDAR
-                                                )
-                                            )
-                                        },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("settings_connect_google_calendar_btn"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Icon(Icons.Default.CalendarMonth, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Text("Conectar Google Agenda", fontWeight = FontWeight.Bold)
+                                    items(writableCalendars, key = { it.id }) { cal ->
+                                        val calTitle = cal.displayName.ifBlank { cal.accountName }
+                                        FilterChip(
+                                            selected = targetCalendarId == cal.id,
+                                            onClick = { viewModel.setTargetCalendarId(cal.id) },
+                                            label = { Text(calTitle, fontSize = 11.5.sp, maxLines = 1) }
+                                        )
                                     }
+                                }
+                            }
+
+                            if (deviceCalendars.isNotEmpty()) {
+                                Text("Agendas visíveis", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(deviceCalendars, key = { it.id }) { cal ->
+                                        val isVisible = !hiddenExternalCalendarIds.contains(cal.id)
+                                        val calTitle = cal.displayName.ifBlank { cal.accountName }
+                                        FilterChip(
+                                            selected = isVisible,
+                                            onClick = { viewModel.setExternalCalendarVisible(cal.id, !isVisible) },
+                                            label = { Text(calTitle, fontSize = 11.5.sp, maxLines = 1) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            if (categories.isNotEmpty()) {
+                                Text("Categorias sincronizadas", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                LazyRow(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    items(categories, key = { it.name }) { cat ->
+                                        val catEnabled = !excludedCalendarSyncCategories.contains(cat.name.trim().lowercase())
+                                        FilterChip(
+                                            selected = catEnabled,
+                                            onClick = { viewModel.setCategoryCalendarSyncEnabled(cat.name, !catEnabled) },
+                                            label = { Text("${cat.emoji} ${cat.name}", fontSize = 11.5.sp) }
+                                        )
+                                    }
+                                }
+                            }
+
+                            OutlinedButton(
+                                onClick = { viewModel.syncGoogleCalendarNow(showToast = true) },
+                                enabled = !isCalendarSyncing,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("settings_calendar_sync_now_btn"),
+                                shape = RoundedCornerShape(12.dp)
+                            ) {
+                                if (isCalendarSyncing) {
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Sincronizando...")
                                 } else {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Sincronizar tarefas com prazo", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                            Text(
-                                                "Envia tarefas agendadas por padrão para o calendário selecionado",
-                                                fontSize = 11.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = calendarSyncEnabled,
-                                            onCheckedChange = { viewModel.setCalendarSyncEnabled(it) },
-                                            modifier = Modifier.testTag("settings_calendar_sync_switch")
-                                        )
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Mostrar eventos no Calendário", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                            Text(
-                                                "Exibe compromissos da Agenda na linha do tempo do Citra",
-                                                fontSize = 11.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = showExternalEventsInCalendar,
-                                            onCheckedChange = { viewModel.setShowExternalEventsInCalendar(it) },
-                                            modifier = Modifier.testTag("settings_show_external_events_switch")
-                                        )
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Marcar concluídas com [✓]", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                            Text(
-                                                "Adiciona [✓] no título do evento ao concluir a tarefa",
-                                                fontSize = 11.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Switch(
-                                            checked = calendarMarkCompletedInTitle,
-                                            onCheckedChange = { viewModel.setCalendarMarkCompletedInTitle(it) },
-                                            modifier = Modifier.testTag("settings_calendar_mark_completed_switch")
-                                        )
-                                    }
-
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    Text("Duração padrão dos eventos:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        items(listOf(15, 30, 45, 60)) { mins ->
-                                            FilterChip(
-                                                selected = calendarDefaultDurationMinutes == mins,
-                                                onClick = { viewModel.setCalendarDefaultDurationMinutes(mins) },
-                                                label = { Text("$mins min", fontSize = 12.sp) }
-                                            )
-                                        }
-                                    }
-
-                                    val writableCalendars = remember(deviceCalendars) {
-                                        deviceCalendars.filter { it.isWritable }.ifEmpty { deviceCalendars }
-                                    }
-                                    if (writableCalendars.isNotEmpty()) {
-                                        Text("Agenda de destino (escrita):", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            item {
-                                                FilterChip(
-                                                    selected = targetCalendarId == null,
-                                                    onClick = { viewModel.setTargetCalendarId(null) },
-                                                    label = { Text("Principal (auto)", fontSize = 11.5.sp) }
-                                                )
-                                            }
-                                            items(writableCalendars, key = { it.id }) { cal ->
-                                                val calTitle = cal.displayName.ifBlank { cal.accountName }
-                                                FilterChip(
-                                                    selected = targetCalendarId == cal.id,
-                                                    onClick = { viewModel.setTargetCalendarId(cal.id) },
-                                                    label = { Text(calTitle, fontSize = 11.5.sp, maxLines = 1) }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (deviceCalendars.isNotEmpty()) {
-                                        Text("Agendas visíveis no Citra:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            items(deviceCalendars, key = { it.id }) { cal ->
-                                                val isVisible = !hiddenExternalCalendarIds.contains(cal.id)
-                                                val calTitle = cal.displayName.ifBlank { cal.accountName }
-                                                FilterChip(
-                                                    selected = isVisible,
-                                                    onClick = { viewModel.setExternalCalendarVisible(cal.id, !isVisible) },
-                                                    label = { Text(calTitle, fontSize = 11.5.sp, maxLines = 1) }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    if (categories.isNotEmpty()) {
-                                        Text("Sincronizar por categoria:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                        LazyRow(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            items(categories, key = { it.name }) { cat ->
-                                                val catEnabled = !excludedCalendarSyncCategories.contains(cat.name.trim().lowercase())
-                                                FilterChip(
-                                                    selected = catEnabled,
-                                                    onClick = { viewModel.setCategoryCalendarSyncEnabled(cat.name, !catEnabled) },
-                                                    label = { Text("${cat.emoji} ${cat.name}", fontSize = 11.5.sp) }
-                                                )
-                                            }
-                                        }
-                                    }
-
-                                    OutlinedButton(
-                                        onClick = { viewModel.syncGoogleCalendarNow(showToast = true) },
-                                        enabled = !isCalendarSyncing,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("settings_calendar_sync_now_btn"),
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        if (isCalendarSyncing) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(16.dp),
-                                                strokeWidth = 2.dp
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Sincronizando...")
-                                        } else {
-                                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text("Sincronizar Agora", fontWeight = FontWeight.SemiBold)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // 7. TUTORIAL DO APLICATIVO
-                    item {
-                        Text(
-                            text = "Tutorial do Aplicativo",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Text("Rever Tutoriais do App", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(
-                                    "Reinicia os tutoriais guiados em todas as áreas do Citra (Início, Tarefas, Hábitos, Notas, Dados e Menu) para que sejam exibidos novamente.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Button(
-                                    onClick = {
-                                        viewModel.reactivateTutorialsFromHome()
-                                        onDismiss()
-                                    },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("reset_tutorials_btn"),
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
-                                ) {
-                                    Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Reativar e Rever Tutoriais")
-                                }
-
-                                HorizontalDivider(
-                                    modifier = Modifier.padding(vertical = 4.dp),
-                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                )
-
-                                Text("Questionário de Personalização", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                Text(
-                                    "Reabra as perguntas iniciais para ajustar o comportamento padrão do Citra ao seu estilo atual sem apagar seus dados.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                OutlinedButton(
-                                    onClick = { showProfileQuizDialog = true },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("retake_profile_quiz_btn")
-                                ) {
-                                    Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text("Refazer Questionário de Perfil")
-                                }
-                            }
-                        }
-                    }
-
-                    // 7. FRASES DE BOAS-VINDAS DIÁRIAS
-                    item {
-                        Text(
-                            text = "Frases de Boas-vindas",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        Spacer(modifier = Modifier.height(8.dp))
-                        Card(
-                            shape = RoundedCornerShape(16.dp),
-                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text("Mensagem diária no Início", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                        Text(
-                                            "Exibe uma frase nova por dia na primeira abertura",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = welcomePhrasesEnabled,
-                                        onCheckedChange = { viewModel.setWelcomePhrasesEnabled(it) }
-                                    )
-                                }
-
-                                if (welcomePhrasesEnabled) {
-                                    Text(
-                                        text = "Categorias ativas:",
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
-                                    LazyRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        items(com.example.data.local.WelcomePhraseCategory.entries) { cat ->
-                                            val isEnabled = !disabledWelcomeCategories.contains(cat.id)
-                                            FilterChip(
-                                                selected = isEnabled,
-                                                onClick = { viewModel.toggleWelcomeCategory(cat.id) },
-                                                label = { Text("${cat.emoji} ${cat.label}", fontSize = 11.5.sp) }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // ==================== FINANÇAS (V1.2) ====================
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(12.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(
-                                        imageVector = Icons.Default.AccountBalanceWallet,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = "Finanças",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-
-                                // Interruptor Ativar Finanças
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = "Ativar Finanças",
-                                            fontWeight = FontWeight.SemiBold,
-                                            fontSize = 14.sp
-                                        )
-                                        Text(
-                                            text = if (financesEnabled) {
-                                                "Aba ativa na navegação. Desligar não apaga dados."
-                                            } else {
-                                                "Desligado por padrão. Nenhum dado é apagado ao desligar."
-                                            },
-                                            fontSize = 11.5.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-                                    Switch(
-                                        checked = financesEnabled,
-                                        onCheckedChange = { checked ->
-                                            if (checked && !financesSetupCompleted) {
-                                                showFinanceWizard = true
-                                            } else {
-                                                viewModel.setFinancesEnabled(checked)
-                                            }
-                                        },
-                                        modifier = Modifier.testTag("toggle_finances_switch")
-                                    )
-                                }
-
-                                if (financesEnabled) {
-                                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f))
-
-                                    // Moeda padrão
-                                    val currentCurr = com.example.data.model.FinanceCurrency.fromCode(financeDefaultCurrency)
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Moeda padrão", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                                        OutlinedButton(
-                                            onClick = { financeCurrencyExpanded = true },
-                                            shape = RoundedCornerShape(12.dp),
-                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                                        ) {
-                                            Text(currentCurr.displayName, fontSize = 12.5.sp)
-                                            Icon(Icons.Default.Search, contentDescription = "Pesquisar moeda", modifier = Modifier.padding(start = 6.dp).size(15.dp))
-                                        }
-                                    }
-
-                                    // Bloqueio por PIN ou biometria
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable { showFinanceLockDialog = true }
-                                            .padding(vertical = 4.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text("Bloqueio por PIN ou biometria", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                                            Text(
-                                                text = when {
-                                                    !financePinCode.isNullOrBlank() && financeBiometricEnabled -> "PIN e biometria ativos"
-                                                    !financePinCode.isNullOrBlank() -> "PIN ativo"
-                                                    financeBiometricEnabled -> "Biometria ativa"
-                                                    else -> "Desligado"
-                                                },
-                                                fontSize = 11.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                        Icon(Icons.Default.ChevronRight, contentDescription = null)
-                                    }
-
-                                    // Ocultar valores na tela
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text("Ocultar valores na tela", fontSize = 13.5.sp, fontWeight = FontWeight.Medium)
-                                        Switch(
-                                            checked = financeHideValues,
-                                            onCheckedChange = { viewModel.setFinanceHideValues(it) }
-                                        )
-                                    }
-
-                                    // Apagar dados de finanças (confirmação dupla)
-                                    OutlinedButton(
-                                        onClick = { showEraseFinanceDialog = true },
-                                        shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.outlinedButtonColors(
-                                            contentColor = com.example.ui.theme.RedAction
-                                        ),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        Spacer(modifier = Modifier.width(6.dp))
-                                        Text("Apagar dados de finanças", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    }
+                                    Text("Sincronizar Agora", fontWeight = FontWeight.SemiBold)
                                 }
                             }
                         }
                     }
                 }
+            }
 
-                Spacer(modifier = Modifier.height(16.dp))
+            // ==================== 5. NOTAS & DOCUMENTOS ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.Description,
+                    title = "Notas & Documentos"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text("Modo padrão ao abrir notas", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val isReading = defaultNoteOpenMode == "READING"
+                            FilterChip(
+                                selected = !isReading,
+                                onClick = { viewModel.setDefaultNoteOpenMode("EDIT") },
+                                label = { Text("Modo Edição", fontSize = 12.sp) },
+                                leadingIcon = { Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            FilterChip(
+                                selected = isReading,
+                                onClick = { viewModel.setDefaultNoteOpenMode("READING") },
+                                label = { Text("Modo Leitura", fontSize = 12.sp) },
+                                leadingIcon = { Icon(Icons.Default.MenuBook, null, modifier = Modifier.size(16.dp)) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
 
-                // Bottom Save Button
-                Button(
-                    onClick = {
-                        viewModel.updateNotificationSettings(tempNotificationSettings)
-                        onDismiss()
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("save_settings_btn"),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Icon(Icons.Default.Save, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Salvar Configurações", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        SettingsSwitchRow(
+                            title = "Fixar barra de ferramentas",
+                            subtitle = "Mantém ferramentas visíveis ao rolar",
+                            checked = stickyNoteToolbar,
+                            onCheckedChange = { viewModel.setStickyNoteToolbar(it) },
+                            switchModifier = Modifier.testTag("settings_sticky_toolbar_switch")
+                        )
+                    }
+                }
+            }
+
+            // ==================== 6. FINANÇAS ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.AccountBalanceWallet,
+                    title = "Finanças"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Ativar Finanças",
+                            subtitle = if (financesEnabled) "Aba ativa (desligar preserva dados)" else "Ative para controlar rendas e despesas",
+                            checked = financesEnabled,
+                            onCheckedChange = { checked ->
+                                if (checked && !financesSetupCompleted) {
+                                    showFinanceWizard = true
+                                } else {
+                                    viewModel.setFinancesEnabled(checked)
+                                }
+                            },
+                            switchModifier = Modifier.testTag("toggle_finances_switch")
+                        )
+
+                        if (financesEnabled) {
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            val currentCurr = FinanceCurrency.fromCode(financeDefaultCurrency)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { financeCurrencyExpanded = true }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Moeda padrão", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(currentCurr.displayName, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable { showFinanceLockDialog = true }
+                                    .padding(vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Bloqueio por PIN", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        text = when {
+                                            !financePinCode.isNullOrBlank() && financeBiometricEnabled -> "PIN e biometria ativos"
+                                            !financePinCode.isNullOrBlank() -> "PIN ativo"
+                                            financeBiometricEnabled -> "Biometria ativa"
+                                            else -> "Desligado"
+                                        },
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            SettingsSwitchRow(
+                                title = "Ocultar valores na tela",
+                                subtitle = "Substitui saldos por •••",
+                                checked = financeHideValues,
+                                onCheckedChange = { viewModel.setFinanceHideValues(it) }
+                            )
+
+                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                            OutlinedButton(
+                                onClick = { showEraseFinanceDialog = true },
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAction),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Apagar dados de finanças", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // ==================== 7. INÍCIO, TUTORIAIS & PERFIL ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.Tune,
+                    title = "Início, Tutoriais & Perfil"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Mensagem diária no Início",
+                            subtitle = "Exibe uma frase inspiradora por dia",
+                            checked = welcomePhrasesEnabled,
+                            onCheckedChange = { viewModel.setWelcomePhrasesEnabled(it) }
+                        )
+
+                        if (welcomePhrasesEnabled) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                items(WelcomePhraseCategory.entries) { cat ->
+                                    val isEnabled = !disabledWelcomeCategories.contains(cat.id)
+                                    FilterChip(
+                                        selected = isEnabled,
+                                        onClick = { viewModel.toggleWelcomeCategory(cat.id) },
+                                        label = { Text("${cat.emoji} ${cat.label}", fontSize = 11.5.sp) }
+                                    )
+                                }
+                            }
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable {
+                                    viewModel.reactivateTutorialsFromHome()
+                                    onDismiss()
+                                }
+                                .padding(vertical = 4.dp)
+                                .testTag("reset_tutorials_btn"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Rever tutoriais guiados", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                Text(
+                                    "Reinicia os destaques em todas as abas",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Default.School, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { showProfileQuizDialog = true }
+                                .padding(vertical = 4.dp)
+                                .testTag("retake_profile_quiz_btn"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Refazer questionário de perfil", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                Text(
+                                    "Reajusta padrões do app sem apagar dados",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                        }
+                    }
                 }
             }
         }
     }
 
     if (financeCurrencyExpanded) {
-        com.example.ui.screens.finances.SearchableCurrencyPickerDialog(
-            selectedCurrency = com.example.data.model.FinanceCurrency.fromCode(financeDefaultCurrency),
+        SearchableCurrencyPickerDialog(
+            selectedCurrency = FinanceCurrency.fromCode(financeDefaultCurrency),
             onDismiss = { financeCurrencyExpanded = false },
             onSelectCurrency = { curr ->
                 viewModel.setFinanceDefaultCurrency(curr.code)
@@ -1452,7 +1021,7 @@ fun SettingsDialog(
     }
 
     if (showFinanceWizard) {
-        com.example.ui.screens.finances.FinanceFirstTimeWizardDialog(
+        FinanceFirstTimeWizardDialog(
             onDismiss = { showFinanceWizard = false },
             onComplete = { currencyCode, initialBalanceMinor, pin, biometric ->
                 viewModel.completeFinanceSetup(currencyCode, initialBalanceMinor, pin, biometric)
@@ -1462,7 +1031,7 @@ fun SettingsDialog(
     }
 
     if (showFinanceLockDialog) {
-        com.example.ui.screens.finances.FinanceLockSettingsDialog(
+        FinanceLockSettingsDialog(
             currentPin = financePinCode,
             currentBiometric = financeBiometricEnabled,
             onDismiss = { showFinanceLockDialog = false },
@@ -1473,14 +1042,14 @@ fun SettingsDialog(
     }
 
     if (showEraseFinanceDialog) {
-        com.example.ui.screens.finances.EraseFinanceDataDoubleConfirmDialog(
+        EraseFinanceDataDoubleConfirmDialog(
             onDismiss = { showEraseFinanceDialog = false },
             onConfirmErase = { viewModel.eraseAllFinanceData() }
         )
     }
 
     if (showProfileQuizDialog) {
-        com.example.ui.screens.welcome.ProfileQuestionnaireDialog(
+        ProfileQuestionnaireDialog(
             displayName = localDisplayName,
             initialAnswers = onboardingProfileAnswers,
             onDismiss = { showProfileQuizDialog = false },
@@ -1521,7 +1090,7 @@ fun SettingsDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Escolha sua cor preferida para todo o aplicativo",
+                                text = "Escolha a cor de destaque do app",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -1531,7 +1100,7 @@ fun SettingsDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     LazyColumn(
                         modifier = Modifier.weight(1f),
@@ -1565,7 +1134,7 @@ fun SettingsDialog(
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Box(
                                             modifier = Modifier
-                                                .size(24.dp)
+                                                .size(22.dp)
                                                 .background(accent.primary, CircleShape)
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
@@ -1588,19 +1157,88 @@ fun SettingsDialog(
                             }
                         }
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    Button(
-                        onClick = { showAllColorsDialog = false },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Text("Fechar")
-                    }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SettingsSectionHeader(
+    icon: ImageVector,
+    title: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(17.dp)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = title,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+    }
+}
+
+@Composable
+private fun SettingsGroupCard(
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.fillMaxWidth(), content = content)
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    switchModifier: Modifier = Modifier
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 13.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = subtitle,
+                fontSize = 11.5.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = switchModifier
+        )
     }
 }
 

@@ -14,6 +14,10 @@ import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.*
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.graphics.graphicsLayer
@@ -64,7 +68,7 @@ import com.example.ui.screens.organization.NotesSubTab
 import com.example.ui.screens.organization.OrganizationScreen
 import com.example.ui.screens.organization.QuickAddTaskDialog
 import com.example.ui.screens.profile.ProfileScreen
-import com.example.ui.screens.settings.SettingsDialog
+import com.example.ui.screens.settings.SettingsScreen
 import com.example.ui.screens.timer.TimerScreen
 import com.example.ui.theme.CitraTheme
 import com.example.ui.tutorial.CitraSpotlightOverlay
@@ -1004,8 +1008,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-                if (showSettingsDialog) {
-                    SettingsDialog(
+                AnimatedVisibility(
+                    visible = showSettingsDialog,
+                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 14 },
+                    exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 14 }
+                ) {
+                    SettingsScreen(
                         viewModel = viewModel,
                         onDismiss = { showSettingsDialog = false }
                     )

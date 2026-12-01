@@ -126,8 +126,8 @@ fun FinanceToolsTab(
             FinanceToolCard(
                 icon = Icons.Default.PieChart,
                 accentColor = Color(0xFF9C27B0),
-                title = "Orçamentos por Categoria",
-                subtitle = "Defina tetos mensais com barras de progresso e alertas",
+                title = "Orçamentos",
+                subtitle = "Reserve valores em carteiras com acompanhamento de meta",
                 counterBadge = if (budgetsCount == 0) "Sem limites" else "$budgetsCount orçamento(s)",
                 testTag = "tool_card_budgets",
                 onClick = onOpenBudgets

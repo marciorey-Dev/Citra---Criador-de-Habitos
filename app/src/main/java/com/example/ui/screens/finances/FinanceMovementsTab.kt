@@ -83,6 +83,8 @@ fun FinanceMovementsTab(
     realEntries: List<FinanceEntry>,
     categoryMap: Map<String, FinanceCategory>,
     hideValues: Boolean,
+    typeFilter: MovementTypeFilter,
+    onTypeFilterChange: (MovementTypeFilter) -> Unit,
     periodMode: FinancePeriodMode,
     periodStartMillis: Long,
     periodEndMillis: Long,
@@ -95,7 +97,6 @@ fun FinanceMovementsTab(
     onDeleteEntry: (FinanceEntry) -> Unit
 ) {
     var searchQuery by remember { mutableStateOf("") }
-    var typeFilter by remember { mutableStateOf(MovementTypeFilter.ALL) }
 
     val filteredEntries = remember(
         realEntries,
@@ -209,7 +210,7 @@ fun FinanceMovementsTab(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(CircleShape)
-                                    .clickable { typeFilter = filter }
+                                    .clickable { onTypeFilterChange(filter) }
                                     .testTag("finances_movements_filter_${filter.name.lowercase()}")
                             ) {
                                 Box(

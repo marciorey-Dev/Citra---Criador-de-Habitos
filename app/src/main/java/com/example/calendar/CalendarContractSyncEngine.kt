@@ -320,18 +320,43 @@ object CalendarContractSyncEngine {
         }
     }
 
-    suspend fun deleteTaskEvent(context: Context, calendarEventId: Long?): Boolean = withContext(Dispatchers.IO) {
-        if (calendarEventId == null || calendarEventId <= 0L || !hasCalendarPermissions(context)) {
+    suspend fun deleteTaskEvent(
+        context: Context,
+        calendarEventId: Long?,
+        fallbackTitle: String? = null
+    ): Boolean = withContext(Dispatchers.IO) {
+        if (!hasCalendarPermissions(context)) {
             return@withContext false
         }
-        return@withContext try {
-            val deleteUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, calendarEventId)
-            context.contentResolver.delete(deleteUri, null, null) > 0
-        } catch (_: SecurityException) {
-            false
-        } catch (_: Exception) {
-            false
+        var deleted = false
+        if (calendarEventId != null && calendarEventId > 0L) {
+            try {
+                val deleteUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, calendarEventId)
+                if (context.contentResolver.delete(deleteUri, null, null) > 0) {
+                    deleted = true
+                } else {
+                    val rows = context.contentResolver.delete(
+                        CalendarContract.Events.CONTENT_URI,
+                        "${CalendarContract.Events._ID} = ?",
+                        arrayOf(calendarEventId.toString())
+                    )
+                    if (rows > 0) deleted = true
+                }
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {}
         }
+        if (!deleted && !fallbackTitle.isNullOrBlank()) {
+            try {
+                val rows = context.contentResolver.delete(
+                    CalendarContract.Events.CONTENT_URI,
+                    "${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ? AND (${CalendarContract.Events.TITLE} = ? OR ${CalendarContract.Events.TITLE} = ?)",
+                    arrayOf(context.packageName, fallbackTitle, "[✓] $fallbackTitle")
+                )
+                if (rows > 0) deleted = true
+            } catch (_: SecurityException) {
+            } catch (_: Exception) {}
+        }
+        deleted
     }
 
     suspend fun syncAllPendingAndTrackedTasks(

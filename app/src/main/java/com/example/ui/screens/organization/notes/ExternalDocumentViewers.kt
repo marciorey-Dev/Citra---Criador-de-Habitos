@@ -1423,7 +1423,14 @@ fun ExternalDocxReaderScreen(
         }
 
         // Floating Right-Edge Edit / View Toggle Button (Pencil <-> Eye)
-        if (!isLoading && loadError == null && parsedDoc != null) {
+        AnimatedVisibility(
+            visible = !isLoading && loadError == null && parsedDoc != null && (showChrome || isEditingDocx),
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 12.dp)
+        ) {
             Surface(
                 shape = CircleShape,
                 color = if (isEditingDocx) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.96f),
@@ -1434,8 +1441,6 @@ fun ExternalDocxReaderScreen(
                     color = if (isEditingDocx) MaterialTheme.colorScheme.primary else Color(0xFFCBD5E1)
                 ),
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .padding(end = 12.dp)
                     .size(48.dp)
                     .testTag("docx_toggle_edit_btn")
             ) {

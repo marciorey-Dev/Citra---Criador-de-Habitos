@@ -63,9 +63,10 @@ object ObsidianMarkdownEngine {
     private const val FLAG_QUOTE = 32
     private const val FLAG_HIDDEN = 64
 
-    private val MEDIA_TOKEN_HIGHLIGHT_REGEX = Regex("(!?\\[(?:audio:)?[^\\]\\n]*\\]\\([^)\\n]*\\))")
+    private val MEDIA_TOKEN_HIGHLIGHT_REGEX = Regex("(!?\\[(?:audio:)?[^\\]\\n]*\\]\\([^)\\n]*\\)|!\\[(?!audio:)[^\\]\\n]*\\](?:https?://|file://|content://|/)[^\\s\\n]+)")
     private val AUDIO_TOKEN_REGEX = Regex("(!?\\[audio:([^\\]\\n]*)\\]\\(([^)\\n]*)\\))")
     private val IMAGE_TOKEN_REGEX = Regex("(!\\[(?!audio:)([^\\]\\n]*)\\]\\(([^)\\n]*)\\))")
+    private val IMAGE_BARE_TOKEN_REGEX = Regex("(!\\[(?!audio:)([^\\]\\n]*)\\]\\s*((?:https?://|file://|content://|/)[^\\s\\n]+|[^\\s\\n()]+\\.(?:png|jpe?g|webp|gif|bmp)(?:\\?[^\\s\\n]*)?))", RegexOption.IGNORE_CASE)
 
     private fun safeAddStyle(
         builder: AnnotatedString.Builder,
@@ -1084,11 +1085,12 @@ object ObsidianMarkdownEngine {
      * so that interactive widgets (WhatsApp player, resizable side-by-side images) can be shown.
      */
     fun parseMediaTokens(markdown: String): List<MediaTokenInfo> {
-        if (markdown.isEmpty() || markdown.indexOf('(') == -1 || markdown.indexOf('[') == -1) {
+        if (markdown.isEmpty() || markdown.indexOf('[') == -1) {
             return emptyList()
         }
         return try {
             val list = mutableListOf<MediaTokenInfo>()
+            val consumedRanges = mutableListOf<IntRange>()
 
             // 1. Audio: ![audio:Title|vol:..|loop](url) or [audio:Title](url)
             for (match in AUDIO_TOKEN_REGEX.findAll(markdown)) {
@@ -1099,6 +1101,7 @@ object ObsidianMarkdownEngine {
                 val title = parts.getOrNull(0)?.trim() ?: rawMeta.trim()
                 val url = match.groupValues[3]
                 if (url.startsWith("data:", ignoreCase = true) && url.length > MAX_DATA_URI_LENGTH) continue
+                consumedRanges.add(match.range)
                 list.add(
                     MediaTokenInfo(
                         isAudio = true,
@@ -1111,13 +1114,9 @@ object ObsidianMarkdownEngine {
                 )
             }
 
-            // 2. Images: ![alt|size|align|side:text](url) or ![align|size](url) or ![alt](url)
-            for (match in IMAGE_TOKEN_REGEX.findAll(markdown)) {
-                if (list.size >= MAX_MEDIA_TOKENS) break
-                val raw = match.value
-                val meta = match.groupValues[2]
-                val url = match.groupValues[3]
-                if (url.startsWith("data:", ignoreCase = true) && url.length > MAX_DATA_URI_LENGTH) continue
+            fun addImageMatch(match: MatchResult, meta: String, rawUrl: String) {
+                val url = rawUrl.trim().removePrefix("<").removeSuffix(">")
+                if (url.startsWith("data:", ignoreCase = true) && url.length > MAX_DATA_URI_LENGTH) return
                 val parts = meta.split("|")
 
                 var width = 100
@@ -1139,10 +1138,11 @@ object ObsidianMarkdownEngine {
                     }
                 }
 
+                consumedRanges.add(match.range)
                 list.add(
                     MediaTokenInfo(
                         isAudio = false,
-                        rawMatch = raw,
+                        rawMatch = match.value,
                         titleOrAlt = alt,
                         url = url,
                         widthPercent = width.coerceIn(25, 100),
@@ -1152,6 +1152,21 @@ object ObsidianMarkdownEngine {
                         endOffset = match.range.last + 1
                     )
                 )
+            }
+
+            // 2. Standard Images: ![alt|size|align|side:text](url)
+            for (match in IMAGE_TOKEN_REGEX.findAll(markdown)) {
+                if (list.size >= MAX_MEDIA_TOKENS) break
+                addImageMatch(match, match.groupValues[2], match.groupValues[3])
+            }
+
+            // 3. Bare Images without parentheses: ![nome]link
+            for (match in IMAGE_BARE_TOKEN_REGEX.findAll(markdown)) {
+                if (list.size >= MAX_MEDIA_TOKENS) break
+                val overlaps = consumedRanges.any { match.range.first <= it.last && match.range.last >= it.first }
+                if (!overlaps) {
+                    addImageMatch(match, match.groupValues[2], match.groupValues[3])
+                }
             }
 
             list.sortedBy { it.startOffset }

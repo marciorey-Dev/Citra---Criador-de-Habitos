@@ -182,7 +182,10 @@ data class FinanceEntry(
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis(),
     val deletedAt: Long? = null
-)
+) {
+    fun isWalletTransfer(): Boolean =
+        categoryId == "transfer_out" || categoryId == "transfer_in"
+}
 
 enum class FinanceWalletType(val id: String, val label: String) {
     CASH("CASH", "Dinheiro vivo"),
@@ -220,6 +223,8 @@ data class FinanceExchangeRate(
 data class FinanceBudget(
     @PrimaryKey val id: String = UUID.randomUUID().toString(),
     val categoryId: String,
+    val name: String = "",
+    val walletName: String = "",
     val limitMinor: Long,
     val currencyCode: String = "AOA",
     val alert80SentMonth: String = "",
@@ -439,11 +444,108 @@ fun formatFinanceAmount(
 }
 
 fun parseDecimalToMinorUnits(input: String): Long? {
-    val normalized = input.trim()
+    val cleaned = input.trim()
+        .replace("\u00A0", "")
         .replace(" ", "")
-        .replace(",", ".")
+        .replace(Regex("[^0-9,.-]"), "")
+    if (cleaned.isEmpty() || cleaned == "-" || cleaned == "." || cleaned == ",") return null
+
+    val isNegative = cleaned.startsWith("-")
+    val unsigned = cleaned.removePrefix("-").removePrefix("+")
+    if (unsigned.isEmpty()) return null
+
+    val lastDot = unsigned.lastIndexOf('.')
+    val lastComma = unsigned.lastIndexOf(',')
+    val dotCount = unsigned.count { it == '.' }
+    val commaCount = unsigned.count { it == ',' }
+
+    val normalized = when {
+        lastDot >= 0 && lastComma >= 0 -> {
+            // Both '.' and ',' present -> whichever appears last is decimal, earlier ones are thousand grouping
+            if (lastComma > lastDot) {
+                unsigned.replace(".", "").replace(",", ".")
+            } else {
+                unsigned.replace(",", "")
+            }
+        }
+        commaCount > 1 -> {
+            val parts = unsigned.split(",")
+            val tail = parts.last()
+            if (tail.length <= 2) {
+                parts.dropLast(1).joinToString("") + "." + tail
+            } else {
+                unsigned.replace(",", "")
+            }
+        }
+        dotCount > 1 -> {
+            val parts = unsigned.split(".")
+            val tail = parts.last()
+            if (tail.length <= 2) {
+                parts.dropLast(1).joinToString("") + "." + tail
+            } else {
+                unsigned.replace(".", "")
+            }
+        }
+        lastComma >= 0 -> unsigned.replace(",", ".")
+        else -> unsigned
+    }
+
     val value = normalized.toDoubleOrNull() ?: return null
-    return kotlin.math.round(value * 100.0).toLong()
+    val absMinor = kotlin.math.round(value * 100.0).toLong()
+    return if (isNegative) -absMinor else absMinor
+}
+
+fun localMillisToDatePickerUtcMillis(localMillis: Long): Long {
+    val localCal = java.util.Calendar.getInstance().apply { timeInMillis = localMillis }
+    val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply {
+        clear()
+        set(
+            localCal.get(java.util.Calendar.YEAR),
+            localCal.get(java.util.Calendar.MONTH),
+            localCal.get(java.util.Calendar.DAY_OF_MONTH),
+            0, 0, 0
+        )
+    }
+    return utcCal.timeInMillis
+}
+
+fun datePickerUtcMillisToLocalMillis(utcMillis: Long, preserveTimeFromLocalMillis: Long = System.currentTimeMillis()): Long {
+    val utcCal = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("UTC")).apply { timeInMillis = utcMillis }
+    val timeCal = java.util.Calendar.getInstance().apply { timeInMillis = preserveTimeFromLocalMillis }
+    val localCal = java.util.Calendar.getInstance().apply {
+        clear()
+        set(
+            utcCal.get(java.util.Calendar.YEAR),
+            utcCal.get(java.util.Calendar.MONTH),
+            utcCal.get(java.util.Calendar.DAY_OF_MONTH),
+            timeCal.get(java.util.Calendar.HOUR_OF_DAY),
+            timeCal.get(java.util.Calendar.MINUTE),
+            timeCal.get(java.util.Calendar.SECOND)
+        )
+        set(java.util.Calendar.MILLISECOND, 0)
+    }
+    return localCal.timeInMillis
+}
+
+fun isSameLocalDayMillis(aMillis: Long, bMillis: Long): Boolean {
+    val calA = java.util.Calendar.getInstance().apply { timeInMillis = aMillis }
+    val calB = java.util.Calendar.getInstance().apply { timeInMillis = bMillis }
+    return calA.get(java.util.Calendar.YEAR) == calB.get(java.util.Calendar.YEAR) &&
+        calA.get(java.util.Calendar.DAY_OF_YEAR) == calB.get(java.util.Calendar.DAY_OF_YEAR)
+}
+
+fun resolveAnchoredEntryDateMillis(
+    anchorMillis: Long,
+    nowMillis: Long = System.currentTimeMillis()
+): Long {
+    if (isSameLocalDayMillis(anchorMillis, nowMillis)) return nowMillis
+    val anchorCal = java.util.Calendar.getInstance().apply { timeInMillis = anchorMillis }
+    val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+    anchorCal.set(java.util.Calendar.HOUR_OF_DAY, nowCal.get(java.util.Calendar.HOUR_OF_DAY))
+    anchorCal.set(java.util.Calendar.MINUTE, nowCal.get(java.util.Calendar.MINUTE))
+    anchorCal.set(java.util.Calendar.SECOND, nowCal.get(java.util.Calendar.SECOND))
+    anchorCal.set(java.util.Calendar.MILLISECOND, 0)
+    return anchorCal.timeInMillis
 }
 
 fun formatMinorUnitsForInput(amountMinor: Long): String {
@@ -475,10 +577,48 @@ object FinanceCategoryIcons {
         "flight" to Icons.Default.Flight,
         "pets" to Icons.Default.Pets,
         "build" to Icons.Default.Build,
-        "star" to Icons.Default.Star
+        "star" to Icons.Default.Star,
+        // Extra 36 icons (total 54 = 3x 18)
+        "directions_car" to Icons.Default.DirectionsCar,
+        "local_gas_station" to Icons.Default.LocalGasStation,
+        "local_grocery_store" to Icons.Default.LocalGroceryStore,
+        "shopping_bag" to Icons.Default.ShoppingBag,
+        "checkroom" to Icons.Default.Checkroom,
+        "fitness_center" to Icons.Default.FitnessCenter,
+        "local_pharmacy" to Icons.Default.LocalPharmacy,
+        "spa" to Icons.Default.Spa,
+        "movie" to Icons.Default.Movie,
+        "music_note" to Icons.Default.MusicNote,
+        "phone_android" to Icons.Default.PhoneAndroid,
+        "wifi" to Icons.Default.Wifi,
+        "bolt" to Icons.Default.Bolt,
+        "water_drop" to Icons.Default.WaterDrop,
+        "cleaning_services" to Icons.Default.CleaningServices,
+        "child_care" to Icons.Default.ChildCare,
+        "favorite" to Icons.Default.Favorite,
+        "celebration" to Icons.Default.Celebration,
+        "cake" to Icons.Default.Cake,
+        "fastfood" to Icons.Default.Fastfood,
+        "local_bar" to Icons.Default.LocalBar,
+        "hotel" to Icons.Default.Hotel,
+        "beach_access" to Icons.Default.BeachAccess,
+        "menu_book" to Icons.Default.MenuBook,
+        "computer" to Icons.Default.Computer,
+        "camera_alt" to Icons.Default.CameraAlt,
+        "brush" to Icons.Default.Brush,
+        "account_balance" to Icons.Default.AccountBalance,
+        "account_balance_wallet" to Icons.Default.AccountBalanceWallet,
+        "savings" to Icons.Default.Savings,
+        "credit_card" to Icons.Default.CreditCard,
+        "payments" to Icons.Default.Payments,
+        "attach_money" to Icons.Default.AttachMoney,
+        "store" to Icons.Default.Store,
+        "volunteer_activism" to Icons.Default.VolunteerActivism,
+        "gavel" to Icons.Default.Gavel
     )
 
     val availableColors: List<Long> = listOf(
+        // Original 10
         0xFFFF8B1F, // Citra Orange
         0xFF3FA34D, // Citra Green
         0xFF2196F3, // Blue
@@ -488,7 +628,28 @@ object FinanceCategoryIcons {
         0xFFFFB300, // Amber
         0xFF3F51B5, // Indigo
         0xFFE91E63, // Pink
-        0xFF607D8B  // Slate
+        0xFF607D8B, // Slate
+        // Extra 20 (total 30 = 3x 10)
+        0xFFD32F2F, // Crimson
+        0xFFF44336, // Red
+        0xFFFF5722, // Deep Orange
+        0xFFFF9800, // Orange
+        0xFFFBC02D, // Gold
+        0xFFCDDC39, // Lime
+        0xFF8BC34A, // Light Green
+        0xFF2E7D32, // Forest Green
+        0xFF00C853, // Emerald
+        0xFF00BCD4, // Cyan
+        0xFF03A9F4, // Light Blue
+        0xFF1565C0, // Navy Blue
+        0xFF673AB7, // Deep Purple
+        0xFFAB47BC, // Orchid
+        0xFFEC407A, // Rose
+        0xFF795548, // Brown
+        0xFF8D6E63, // Warm Taupe
+        0xFF9E9E9E, // Neutral Gray
+        0xFF455A64, // Dark Slate
+        0xFF26A69A  // Seafoam
     )
 
     fun iconForName(name: String): ImageVector =

@@ -592,3 +592,221 @@ fun EraseFinanceDataDoubleConfirmDialog(
         )
     }
 }
+
+@Composable
+fun FinanceQuickSettingsDialog(
+    defaultCurrencyCode: String,
+    hideValues: Boolean,
+    currentPin: String?,
+    currentBiometric: Boolean,
+    onSelectCurrency: (FinanceCurrency) -> Unit,
+    onToggleHideValues: (Boolean) -> Unit,
+    onSaveLock: (pin: String?, biometric: Boolean) -> Unit,
+    onEraseAllData: () -> Unit,
+    onOpenGeneralSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    var showCurrencyPicker by remember { mutableStateOf(false) }
+    var showLockDialog by remember { mutableStateOf(false) }
+    var showEraseDialog by remember { mutableStateOf(false) }
+
+    val activeCurrency = remember(defaultCurrencyCode) {
+        FinanceCurrency.fromCode(defaultCurrencyCode)
+    }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.92f)
+                .wrapContentHeight(),
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            tonalElevation = 6.dp
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = "Finanças & Bloqueio",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "Preferências rápidas e PIN",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(Icons.Default.Close, contentDescription = "Fechar")
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                // Moeda padrão
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showCurrencyPicker = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Moeda padrão", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                activeCurrency.displayName,
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // Bloqueio por PIN
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { showLockDialog = true }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Bloqueio por PIN", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(
+                                text = if (!currentPin.isNullOrBlank()) "Ativo (4 dígitos)" else "Desligado",
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Icon(Icons.Default.ChevronRight, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+
+                // Ocultar valores
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .clickable { onToggleHideValues(!hideValues) }
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Ocultar valores na tela", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("Substitui saldos por •••", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(checked = hideValues, onCheckedChange = onToggleHideValues)
+                    }
+                }
+
+                // Apagar dados financeiros
+                OutlinedButton(
+                    onClick = { showEraseDialog = true },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = RedAction),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Apagar dados de finanças", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    TextButton(
+                        onClick = {
+                            onDismiss()
+                            onOpenGeneralSettings()
+                        }
+                    ) {
+                        Text("Configurações gerais", fontSize = 12.5.sp)
+                    }
+                    Button(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text("Concluir", fontWeight = FontWeight.Bold)
+                    }
+                }
+            }
+        }
+    }
+
+    if (showCurrencyPicker) {
+        SearchableCurrencyPickerDialog(
+            selectedCurrency = activeCurrency,
+            onDismiss = { showCurrencyPicker = false },
+            onSelectCurrency = { curr ->
+                onSelectCurrency(curr)
+                showCurrencyPicker = false
+            }
+        )
+    }
+
+    if (showLockDialog) {
+        FinanceLockSettingsDialog(
+            currentPin = currentPin,
+            currentBiometric = currentBiometric,
+            onDismiss = { showLockDialog = false },
+            onSave = onSaveLock
+        )
+    }
+
+    if (showEraseDialog) {
+        EraseFinanceDataDoubleConfirmDialog(
+            onDismiss = { showEraseDialog = false },
+            onConfirmErase = onEraseAllData
+        )
+    }
+}
+

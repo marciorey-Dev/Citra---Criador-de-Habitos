@@ -1528,7 +1528,7 @@ private fun TimelineHabitCard(
                         )
                         val progressTxt = when (variant) {
                             HabitVariant.NUMERIC -> "${todayLog?.progressValue ?: 0}/${habit.targetValue} ${habit.unit.ifBlank { "un." }}"
-                            HabitVariant.TIMED -> "${todayLog?.progressValue ?: 0}/${habit.targetValue} min"
+                            HabitVariant.TIMED -> "${maxOf(todayLog?.focusedMinutes ?: 0, todayLog?.progressValue ?: 0)}/${habit.targetValue} min"
                             HabitVariant.AVOID -> if (isRelapsed) "Recaída registrada" else "${habit.currentStreak}d limpo"
                             HabitVariant.CHECK -> if (isDone) "Meta alcançada" else "Avisa ${habit.reminderLeadMinutes}m antes"
                         }

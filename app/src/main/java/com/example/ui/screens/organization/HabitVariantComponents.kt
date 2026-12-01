@@ -32,12 +32,23 @@ fun HabitVariantSelectorSection(
     stepValueText: String,
     onStepValueChange: (String) -> Unit
 ) {
+    val isDark = com.example.ui.theme.isAppDarkTheme()
+    val cardBg = if (isDark) androidx.compose.ui.graphics.Color(0xFF26231E) else androidx.compose.ui.graphics.Color(0xFFFFFFFF)
+    val cardBorder = if (isDark) androidx.compose.ui.graphics.Color(0xFF38322B) else androidx.compose.ui.graphics.Color(0xFFEDE3D7)
+    val selectedBg = if (isDark) androidx.compose.ui.graphics.Color(0xFF183322) else androidx.compose.ui.graphics.Color(0xFFEBF9F0)
+    val selectedBorder = if (isDark) androidx.compose.ui.graphics.Color(0xFF34D399) else androidx.compose.ui.graphics.Color(0xFF10B981)
+    val selectedAccent = if (isDark) androidx.compose.ui.graphics.Color(0xFF34D399) else androidx.compose.ui.graphics.Color(0xFF0F9D58)
+    val iconNeutralBg = if (isDark) androidx.compose.ui.graphics.Color(0xFF322C25) else androidx.compose.ui.graphics.Color(0xFFF4EDE4)
+    val textColor = if (isDark) androidx.compose.ui.graphics.Color(0xFFF8FAFC) else androidx.compose.ui.graphics.Color(0xFF1A1715)
+    val subTextColor = if (isDark) androidx.compose.ui.graphics.Color(0xFF94A3B8) else androidx.compose.ui.graphics.Color(0xFF7D7268)
+
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Tipo de hábito:",
-            fontSize = 12.sp,
+            text = "TIPO DE HÁBITO",
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            letterSpacing = 0.6.sp,
+            color = subTextColor
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -48,63 +59,69 @@ fun HabitVariantSelectorSection(
                 ) {
                     rowItems.forEach { variant ->
                         val isSelected = selectedVariant == variant
-                        val icon = when (variant) {
-                            HabitVariant.CHECK -> Icons.Default.CheckCircleOutline
-                            HabitVariant.NUMERIC -> Icons.Default.ExposurePlus1
-                            HabitVariant.TIMED -> Icons.Default.Timer
-                            HabitVariant.AVOID -> Icons.Default.Shield
+                        val (titleLabel, subtitleLabel, icon) = when (variant) {
+                            HabitVariant.CHECK -> Triple("Check\nSimples", "Sim / Não", Icons.Default.Check)
+                            HabitVariant.NUMERIC -> Triple("Meta\nNumérica", "Contador / Qtd", Icons.Default.ExposurePlus1)
+                            HabitVariant.TIMED -> Triple("Meta de\nTempo", "Minutos diários", Icons.Default.Timer)
+                            HabitVariant.AVOID -> Triple("Abstinência", "Evitar recaídas", Icons.Default.Shield)
                         }
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.secondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            },
+                            shape = RoundedCornerShape(18.dp),
+                            color = if (isSelected) selectedBg else cardBg,
                             border = BorderStroke(
                                 width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.secondary
-                                } else {
-                                    MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-                                }
+                                color = if (isSelected) selectedBorder else cardBorder
                             ),
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .clip(RoundedCornerShape(14.dp))
+                                .heightIn(min = 78.dp)
+                                .clip(RoundedCornerShape(18.dp))
                                 .testTag("habit_variant_${variant.id.lowercase()}")
                                 .clickable { onSelectVariant(variant) }
                         ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                                    .padding(horizontal = 12.dp, vertical = 12.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Icon(
-                                    imageVector = icon,
-                                    contentDescription = variant.label,
-                                    tint = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Text(
-                                    text = variant.label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) {
-                                        MaterialTheme.colorScheme.onSecondaryContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Surface(
+                                    shape = androidx.compose.foundation.shape.CircleShape,
+                                    color = if (isSelected) selectedAccent else iconNeutralBg,
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = icon,
+                                            contentDescription = variant.label,
+                                            tint = if (isSelected) androidx.compose.ui.graphics.Color.White else subTextColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = titleLabel,
+                                        fontSize = 13.sp,
+                                        lineHeight = 16.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = subtitleLabel,
+                                        fontSize = 11.sp,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                        color = if (isSelected) selectedAccent else subTextColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
@@ -170,7 +187,7 @@ fun HabitVariantSelectorSection(
             Text(
                 text = "Conta dias limpos consecutivos; registrar recaída reinicia a sequência atual preservando o recorde.",
                 fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = subTextColor
             )
         }
     }

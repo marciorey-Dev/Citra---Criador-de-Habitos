@@ -56,14 +56,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.data.model.FinanceBudget
 import com.example.data.model.FinanceCategory
 import com.example.data.model.FinanceCurrency
 import com.example.data.model.FinanceEntry
 import com.example.data.model.FinanceEntryType
 import com.example.data.model.FinanceExchangeRate
+import com.example.data.model.FinanceWallet
 import com.example.data.model.convertFinanceMinorUnits
 import com.example.data.model.formatFinanceAmount
 import com.example.ui.theme.GreenAccent
@@ -98,6 +101,10 @@ fun FinanceSummaryTab(
     realEntries: List<FinanceEntry>,
     categoryMap: Map<String, FinanceCategory>,
     exchangeRates: List<FinanceExchangeRate>,
+    budgets: List<FinanceBudget> = emptyList(),
+    wallets: List<FinanceWallet> = emptyList(),
+    chartMode: FinanceEntryType,
+    onChartModeChange: (FinanceEntryType) -> Unit,
     periodMode: FinancePeriodMode,
     periodStartMillis: Long,
     periodEndMillis: Long,
@@ -108,12 +115,14 @@ fun FinanceSummaryTab(
     onOpenCurrencyPicker: () -> Unit,
     onToggleHideValues: () -> Unit,
     onOpenFinanceSettings: () -> Unit,
+    onOpenBudgets: () -> Unit = {},
     onOpenNewEntry: (FinanceEntryType) -> Unit
 ) {
-    var chartMode by remember { mutableStateOf(FinanceEntryType.EXPENSE) }
-
+    // Wallet transfers appear in Movimentos history & wallet balances, never in statistics/charts
     val periodEntries = remember(realEntries, periodStartMillis, periodEndMillis) {
-        realEntries.filter { it.dateMillis in periodStartMillis..periodEndMillis }
+        realEntries.filter {
+            !it.isWalletTransfer() && it.dateMillis in periodStartMillis..periodEndMillis
+        }
     }
 
     val periodIncomeMinor = remember(periodEntries, activeCurrency, exchangeRates) {
@@ -281,6 +290,99 @@ fun FinanceSummaryTab(
                             MaterialTheme.colorScheme.onSurface
                         }
                     )
+
+                    if (budgets.isNotEmpty()) {
+                        val monthStartMillis = remember {
+                            Calendar.getInstance().apply {
+                                set(Calendar.DAY_OF_MONTH, 1)
+                                set(Calendar.HOUR_OF_DAY, 0)
+                                set(Calendar.MINUTE, 0)
+                                set(Calendar.SECOND, 0)
+                                set(Calendar.MILLISECOND, 0)
+                            }.timeInMillis
+                        }
+
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(onClick = onOpenBudgets)
+                                .padding(vertical = 2.dp)
+                                .testTag("finance_budget_reservation_summary"),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            budgets.forEach { budget ->
+                                val spentInBudgetCurr = remember(realEntries, budget, exchangeRates, monthStartMillis) {
+                                    realEntries
+                                        .filter {
+                                            !it.isWalletTransfer() &&
+                                                it.type == FinanceEntryType.EXPENSE.id &&
+                                                it.categoryId == budget.categoryId &&
+                                                it.dateMillis >= monthStartMillis &&
+                                                (budget.walletName.isBlank() || it.walletName.equals(budget.walletName, ignoreCase = true))
+                                        }
+                                        .sumOf {
+                                            convertFinanceMinorUnits(
+                                                it.totalAmountMinor,
+                                                it.currencyCode,
+                                                budget.currencyCode,
+                                                exchangeRates
+                                            )
+                                        }
+                                }
+                                val pct = if (budget.limitMinor > 0L) {
+                                    ((spentInBudgetCurr * 100L) / budget.limitMinor).toInt()
+                                } else 0
+
+                                val linkedWallet = remember(wallets, budget.walletName) {
+                                    if (budget.walletName.isBlank()) null
+                                    else wallets.find { it.name.equals(budget.walletName, ignoreCase = true) }
+                                }
+                                val linkedWalletBalance = remember(linkedWallet, realEntries, exchangeRates) {
+                                    if (linkedWallet == null) null
+                                    else {
+                                        val net = realEntries
+                                            .filter { it.walletName.equals(linkedWallet.name, ignoreCase = true) }
+                                            .sumOf {
+                                                val c = convertFinanceMinorUnits(
+                                                    it.totalAmountMinor,
+                                                    it.currencyCode,
+                                                    linkedWallet.currencyCode,
+                                                    exchangeRates
+                                                )
+                                                if (it.type == FinanceEntryType.INCOME.id) c else -c
+                                            }
+                                        linkedWallet.initialBalanceMinor + net
+                                    }
+                                }
+                                val isDepletedAndUnmet = linkedWalletBalance != null &&
+                                    linkedWalletBalance <= 0L &&
+                                    spentInBudgetCurr < budget.limitMinor
+
+                                val reservedInActiveCurr = convertFinanceMinorUnits(
+                                    budget.limitMinor,
+                                    budget.currencyCode,
+                                    activeCurrency.code,
+                                    exchangeRates
+                                )
+                                val budgetTitle = budget.name.ifBlank {
+                                    categoryMap[budget.categoryId]?.name ?: "Orçamento"
+                                }
+                                val reservedLabel = formatFinanceAmount(reservedInActiveCurr, activeCurrency, hideValues)
+
+                                Text(
+                                    text = "Reservado $reservedLabel para $budgetTitle ($pct%)",
+                                    fontSize = 11.5.sp,
+                                    fontWeight = if (isDepletedAndUnmet) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isDepletedAndUnmet) RedAction else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    textDecoration = if (isDepletedAndUnmet) TextDecoration.LineThrough else TextDecoration.None,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -323,7 +425,7 @@ fun FinanceSummaryTab(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { chartMode = FinanceEntryType.INCOME }
+                                .clickable { onChartModeChange(FinanceEntryType.INCOME) }
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -368,7 +470,7 @@ fun FinanceSummaryTab(
                             modifier = Modifier
                                 .weight(1f)
                                 .clip(RoundedCornerShape(16.dp))
-                                .clickable { chartMode = FinanceEntryType.EXPENSE }
+                                .clickable { onChartModeChange(FinanceEntryType.EXPENSE) }
                         ) {
                             Column(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -486,7 +588,7 @@ fun FinanceSummaryTab(
                                         modifier = Modifier
                                             .clip(CircleShape)
                                             .background(pillColor)
-                                            .clickable { chartMode = mode }
+                                            .clickable { onChartModeChange(mode) }
                                             .padding(horizontal = 10.dp, vertical = 5.dp),
                                         contentAlignment = Alignment.Center
                                     ) {

@@ -7,7 +7,9 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
@@ -31,6 +33,7 @@ import com.example.data.model.Task
 import com.example.data.model.TaskPriority
 import com.example.data.repository.CitraRepository
 import com.example.ui.screens.organization.AddHabitDialog
+import com.example.ui.screens.organization.EditHabitDialog
 import com.example.ui.screens.organization.HabitItemCard
 import com.example.util.HabitJournalNoteEngine
 import kotlinx.coroutines.runBlocking
@@ -337,7 +340,8 @@ class CalendarHabitVariantsAndJournalTest {
         assertTrue(updatedSection.contains("Minha anotação pessoal antes do bloco."))
         assertTrue(updatedSection.contains("Reflexão final que não deve sumir!"))
         assertTrue(updatedSection.contains("1500/2000 ml"))
-        assertFalse(updatedSection.contains("500/2000 ml"))
+        assertFalse(updatedSection.contains(": 500/2000 ml"))
+        assertFalse(updatedSection.contains("(09:00)"))
 
         // Dedicated mode links UUID onto Habit and appends per-date entry once
         val habitId = db.habitDao().insertHabit(
@@ -546,16 +550,47 @@ class CalendarHabitVariantsAndJournalTest {
         }
         composeTestRule.waitForIdle()
 
+        composeTestRule.onNodeWithText("PROGRESSO ATUAL").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("habit_numeric_inc_1").performScrollTo().performClick()
         assertEquals(250, numericDelta)
 
+        composeTestRule.onNodeWithText("TEMPO DE FOCO").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("habit_start_focus_2").performScrollTo().performClick()
         assertTrue(focusStarted)
 
+        composeTestRule.onNodeWithText("ABSTINÊNCIA").performScrollTo().assertIsDisplayed()
         composeTestRule.onNodeWithTag("habit_avoid_clean_3").performScrollTo().performClick()
         assertEquals(false, avoidRelapseFlag)
 
         composeTestRule.onNodeWithTag("habit_avoid_relapse_3").performScrollTo().performClick()
         assertEquals(true, avoidRelapseFlag)
+
+        assertEquals(3, composeTestRule.onAllNodesWithText("Frequência semanal").fetchSemanticsNodes().size)
+    }
+
+    @Test
+    fun `EditHabitDialog triggers onDelete when delete icon button is tapped`() {
+        var deleteCalled = false
+        val habit = Habit(
+            id = 99L,
+            title = "Corrida Matinal",
+            habitVariant = HabitVariant.NUMERIC.id,
+            targetValue = 4,
+            unit = "Ruas"
+        )
+        composeTestRule.setContent {
+            MaterialTheme {
+                EditHabitDialog(
+                    habit = habit,
+                    categories = listOf(Category(name = "Saúde", emoji = "🏃")),
+                    onDismiss = {},
+                    onConfirm = {},
+                    onDelete = { deleteCalled = true }
+                )
+            }
+        }
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("edit_habit_delete_btn").performClick()
+        assertTrue(deleteCalled)
     }
 }

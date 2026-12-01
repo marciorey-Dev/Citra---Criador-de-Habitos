@@ -23,6 +23,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -39,6 +40,8 @@ import java.util.Locale
 fun FinanceWalletsDialog(
     wallets: List<FinanceWallet>,
     entries: List<FinanceEntry>,
+    budgets: List<FinanceBudget> = emptyList(),
+    exchangeRates: List<FinanceExchangeRate> = emptyList(),
     defaultCurrency: FinanceCurrency,
     hideValues: Boolean,
     onDismiss: () -> Unit,
@@ -500,6 +503,11 @@ fun FinanceWalletsDialog(
                                     trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
                                 )
 
+                                val reservedForWallet = remember(budgets, wallet, exchangeRates) {
+                                    budgets
+                                        .filter { it.walletName.equals(wallet.name, ignoreCase = true) }
+                                        .sumOf { convertFinanceMinorUnits(it.limitMinor, it.currencyCode, curr.code, exchangeRates) }
+                                }
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -516,6 +524,26 @@ fun FinanceWalletsDialog(
                                         fontSize = 16.sp,
                                         color = if (!hideValues && bal < 0L) RedAction else MaterialTheme.colorScheme.onSurface
                                     )
+                                }
+                                if (reservedForWallet > 0L) {
+                                    val freeBal = bal - reservedForWallet
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Reservado (${formatFinanceAmount(reservedForWallet, curr, hideValues)})",
+                                            fontSize = 11.5.sp,
+                                            color = MaterialTheme.colorScheme.primary
+                                        )
+                                        Text(
+                                            text = "Livre: ${formatFinanceAmount(freeBal, curr, hideValues)}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (!hideValues && freeBal < 0L) RedAction else GreenAccent
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -961,18 +989,70 @@ fun FinanceWalletsDialog(
 fun FinanceBudgetsDialog(
     budgets: List<FinanceBudget>,
     categories: List<FinanceCategory>,
-    monthExpensesByCategory: Map<String, Long>,
+    wallets: List<FinanceWallet> = emptyList(),
+    realEntries: List<FinanceEntry> = emptyList(),
+    exchangeRates: List<FinanceExchangeRate> = emptyList(),
     defaultCurrency: FinanceCurrency,
     hideValues: Boolean,
     onDismiss: () -> Unit,
-    onSaveBudget: (categoryId: String, limitMinor: Long, currencyCode: String) -> Unit,
+    onSaveBudget: (
+        budgetId: String?,
+        categoryId: String,
+        name: String,
+        walletName: String,
+        limitMinor: Long,
+        currencyCode: String
+    ) -> Unit,
     onDeleteBudget: (FinanceBudget) -> Unit
 ) {
     val expenseCategories = remember(categories) {
         categories.filter { it.type == FinanceEntryType.EXPENSE.id && !it.isArchived }
     }
-    var selectedCatId by remember { mutableStateOf(expenseCategories.firstOrNull()?.id ?: "") }
+    var editingBudgetId by remember { mutableStateOf<String?>(null) }
+    var budgetName by remember { mutableStateOf("") }
+    var selectedCatId by remember(expenseCategories) {
+        mutableStateOf(expenseCategories.firstOrNull()?.id ?: "")
+    }
+    var selectedWalletName by remember { mutableStateOf("") }
     var limitText by remember { mutableStateOf("") }
+
+    val monthStartMillis = remember {
+        java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.DAY_OF_MONTH, 1)
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+    }
+
+    fun walletCurrentBalance(wallet: FinanceWallet): Long {
+        val net = realEntries
+            .filter { !it.isPlanned && it.walletName.equals(wallet.name, ignoreCase = true) }
+            .sumOf {
+                val c = convertFinanceMinorUnits(
+                    it.totalAmountMinor,
+                    it.currencyCode,
+                    wallet.currencyCode,
+                    exchangeRates
+                )
+                if (it.type == FinanceEntryType.INCOME.id) c else -c
+            }
+        return wallet.initialBalanceMinor + net
+    }
+
+    fun spentForBudget(b: FinanceBudget): Long {
+        return realEntries
+            .filter {
+                !it.isPlanned &&
+                    !it.isWalletTransfer() &&
+                    it.type == FinanceEntryType.EXPENSE.id &&
+                    it.categoryId == b.categoryId &&
+                    it.dateMillis >= monthStartMillis &&
+                    (b.walletName.isBlank() || it.walletName.equals(b.walletName, ignoreCase = true))
+            }
+            .sumOf { convertFinanceMinorUnits(it.totalAmountMinor, it.currencyCode, b.currencyCode, exchangeRates) }
+    }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -997,7 +1077,7 @@ fun FinanceBudgetsDialog(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Default.PieChart, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Orçamentos Mensais", fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                        Text("Orçamentos", fontWeight = FontWeight.Bold, fontSize = 18.sp)
                     }
                     IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Fechar")
@@ -1020,7 +1100,41 @@ fun FinanceBudgetsDialog(
                                 modifier = Modifier.padding(14.dp),
                                 verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Text("Definir limite mensal", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = if (editingBudgetId == null) "Novo orçamento" else "Editar orçamento",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 14.sp
+                                    )
+                                    if (editingBudgetId != null) {
+                                        TextButton(
+                                            onClick = {
+                                                editingBudgetId = null
+                                                budgetName = ""
+                                                selectedWalletName = ""
+                                                limitText = ""
+                                            }
+                                        ) {
+                                            Text("Cancelar edição", fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+
+                                OutlinedTextField(
+                                    value = budgetName,
+                                    onValueChange = { budgetName = it },
+                                    label = { Text("Nome do orçamento (opcional)") },
+                                    placeholder = { Text("Ex.: Mercado, Energia, Lazer...") },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+
+                                Text("Categoria", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
                                 Row(
                                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -1033,20 +1147,63 @@ fun FinanceBudgetsDialog(
                                         )
                                     }
                                 }
+
+                                if (wallets.isNotEmpty()) {
+                                    Text("Reservar da carteira", fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp)
+                                    Row(
+                                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = selectedWalletName.isBlank(),
+                                            onClick = { selectedWalletName = "" },
+                                            label = { Text("Sem vínculo", fontSize = 12.sp) }
+                                        )
+                                        wallets.forEach { w ->
+                                            val wCurr = FinanceCurrency.fromCode(w.currencyCode)
+                                            val wBal = walletCurrentBalance(w)
+                                            FilterChip(
+                                                selected = selectedWalletName.equals(w.name, ignoreCase = true),
+                                                onClick = { selectedWalletName = w.name },
+                                                label = {
+                                                    Text(
+                                                        "${w.name} (${formatFinanceAmount(wBal, wCurr, hideValues)})",
+                                                        fontSize = 11.5.sp
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+
                                 OutlinedTextField(
                                     value = limitText,
                                     onValueChange = { limitText = it },
-                                    label = { Text("Limite mensal (${defaultCurrency.symbol})") },
+                                    label = { Text("Valor reservado (${defaultCurrency.symbol})") },
+                                    supportingText = if (selectedWalletName.isNotBlank()) {
+                                        { Text("Reserva este valor na carteira $selectedWalletName") }
+                                    } else null,
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                     singleLine = true,
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
                                 )
+
                                 Button(
                                     onClick = {
                                         val limit = parseDecimalToMinorUnits(limitText) ?: 0L
                                         if (selectedCatId.isNotEmpty() && limit > 0L) {
-                                            onSaveBudget(selectedCatId, limit, defaultCurrency.code)
+                                            onSaveBudget(
+                                                editingBudgetId,
+                                                selectedCatId,
+                                                budgetName.trim(),
+                                                selectedWalletName.trim(),
+                                                limit,
+                                                defaultCurrency.code
+                                            )
+                                            editingBudgetId = null
+                                            budgetName = ""
+                                            selectedWalletName = ""
                                             limitText = ""
                                         }
                                     },
@@ -1054,7 +1211,7 @@ fun FinanceBudgetsDialog(
                                     modifier = Modifier.fillMaxWidth(),
                                     shape = RoundedCornerShape(12.dp)
                                 ) {
-                                    Text("Guardar orçamento")
+                                    Text(if (editingBudgetId == null) "Guardar orçamento" else "Atualizar orçamento")
                                 }
                             }
                         }
@@ -1062,17 +1219,36 @@ fun FinanceBudgetsDialog(
 
                     items(budgets, key = { it.id }) { budget ->
                         val cat = categories.find { it.id == budget.categoryId }
-                        val spent = monthExpensesByCategory[budget.categoryId] ?: 0L
+                        val budgetCurr = FinanceCurrency.fromCode(budget.currencyCode)
+                        val spent = spentForBudget(budget)
                         val pct = if (budget.limitMinor > 0L) ((spent * 100L) / budget.limitMinor).toInt() else 0
+                        val linkedWallet = wallets.find { it.name.equals(budget.walletName, ignoreCase = true) }
+                        val linkedWalletBal = linkedWallet?.let { walletCurrentBalance(it) }
+                        val isDepletedAndUnmet = linkedWalletBal != null && linkedWalletBal <= 0L && spent < budget.limitMinor
+
                         val barColor = when {
+                            isDepletedAndUnmet -> RedAction
                             pct >= 100 -> RedAction
                             pct >= 80 -> Color(0xFFFF9800)
                             else -> GreenAccent
                         }
+                        val isEditingThis = editingBudgetId == budget.id
+                        val displayTitle = budget.name.ifBlank { cat?.name ?: "Orçamento" }
+
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                            modifier = Modifier.fillMaxWidth()
+                            border = if (isEditingThis) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp))
+                                .clickable {
+                                    editingBudgetId = budget.id
+                                    selectedCatId = budget.categoryId
+                                    budgetName = budget.name
+                                    selectedWalletName = budget.walletName
+                                    limitText = formatMinorUnitsForInput(budget.limitMinor)
+                                }
                         ) {
                             Column(
                                 modifier = Modifier.padding(14.dp),
@@ -1083,19 +1259,53 @@ fun FinanceBudgetsDialog(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text(
-                                        cat?.name ?: "Categoria",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayTitle,
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 15.sp,
+                                            color = if (isDepletedAndUnmet) RedAction else MaterialTheme.colorScheme.onSurface,
+                                            textDecoration = if (isDepletedAndUnmet) TextDecoration.LineThrough else TextDecoration.None
+                                        )
+                                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                            if (budget.name.isNotBlank() && cat != null) {
+                                                Text(
+                                                    text = cat.name,
+                                                    fontSize = 11.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            if (budget.walletName.isNotBlank()) {
+                                                Text(
+                                                    text = "• Carteira: ${budget.walletName}",
+                                                    fontSize = 11.5.sp,
+                                                    color = if (isDepletedAndUnmet) RedAction else MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.Medium
+                                                )
+                                            }
+                                        }
+                                    }
                                     Row(verticalAlignment = Alignment.CenterVertically) {
-                                        if (pct >= 80) {
+                                        if (isDepletedAndUnmet) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = RedAction.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = "Carteira zerada",
+                                                    fontSize = 10.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = RedAction,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        } else if (pct >= 80) {
                                             Surface(
                                                 shape = RoundedCornerShape(8.dp),
                                                 color = barColor.copy(alpha = 0.16f)
                                             ) {
                                                 Text(
-                                                    text = if (pct >= 100) "100%+ Limite!" else "$pct% (Alerta 80%)",
+                                                    text = if (pct >= 100) "100%+ Batido!" else "$pct% (Alerta 80%)",
                                                     fontSize = 11.sp,
                                                     fontWeight = FontWeight.Bold,
                                                     color = barColor,
@@ -1117,11 +1327,23 @@ fun FinanceBudgetsDialog(
                                         .height(8.dp)
                                         .clip(RoundedCornerShape(4.dp))
                                 )
-                                Text(
-                                    text = "${formatFinanceAmount(spent, defaultCurrency, hideValues)} de ${formatFinanceAmount(budget.limitMinor, defaultCurrency, hideValues)} ($pct%)",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "Reservado ${formatFinanceAmount(budget.limitMinor, budgetCurr, hideValues)} · Usado ${formatFinanceAmount(spent, budgetCurr, hideValues)} ($pct%)",
+                                        fontSize = 12.sp,
+                                        color = if (isDepletedAndUnmet) RedAction else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textDecoration = if (isDepletedAndUnmet) TextDecoration.LineThrough else TextDecoration.None,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Text(
+                                        text = "Toque p/ editar",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }

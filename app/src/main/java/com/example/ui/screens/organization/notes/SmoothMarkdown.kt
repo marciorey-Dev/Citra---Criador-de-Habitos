@@ -98,8 +98,51 @@ object SmoothMarkdownConverter {
 
     private val AUDIO_LINE_REGEX = Regex("^!?\\[audio:([^\\]\\n]*)\\]\\(([^)\\n]*)\\)$")
     private val IMAGE_LINE_REGEX = Regex("^!\\[([^\\]\\n]*)\\]\\(([^)\\n]*)\\)$")
+    private val IMAGE_BARE_LINE_REGEX = Regex("^!\\[(?!audio:)([^\\]\\n]*)\\]\\s*([^(\\s][^\\n]*)$")
+    private val IMAGE_INLINE_REGEX = Regex("!\\[(?!audio:)([^\\]\\n]*)\\](?:\\(([^)\\n]+)\\)|\\s*((?:https?://|file://|content://|data:image/|/|<[^>]+>)[^\\s)\\n]*))")
     private val NUMBERED_LINE_REGEX = Regex("^(\\d+\\.|[IVXLCDM]+\\.|[a-z]\\))\\s+(.*)$")
     private val TABLE_DELIMITER_REGEX = Regex("^-+$")
+
+    private fun normalizeImageTargetUrl(rawTarget: String): String {
+        val trimmed = rawTarget.trim()
+        if (trimmed.isEmpty()) return ""
+        if (trimmed.startsWith("<") && trimmed.contains(">")) {
+            return trimmed.substringAfter("<").substringBefore(">").trim()
+        }
+        val titleMatch = Regex("^(\\S+)\\s+\"[^\"]*\"\\s*$").find(trimmed)
+        if (titleMatch != null) {
+            return titleMatch.groupValues[1].trim()
+        }
+        return trimmed
+    }
+
+    private fun parseImageMetaAndUrl(rawAlt: String, rawTarget: String): ImageBlock {
+        val parts = rawAlt.split("|")
+        var alt = ""
+        var width = 100
+        var align = "center"
+        var side = ""
+        for (rawPart in parts) {
+            val part = rawPart.trim()
+            when {
+                part.endsWith("%") -> width = part.removeSuffix("%").toIntOrNull() ?: 100
+                (part.toIntOrNull() in 1..100) -> width = part.toInt()
+                part.equals("left", ignoreCase = true) || part.equals("right", ignoreCase = true) || part.equals("center", ignoreCase = true) -> align = part.lowercase()
+                rawPart.startsWith("side:") || part.startsWith("side:") -> {
+                    val rawSide = if (rawPart.startsWith("side:")) rawPart.removePrefix("side:") else part.removePrefix("side:")
+                    side = rawSide.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n").replace("&#124;", "|")
+                }
+                else -> alt = part
+            }
+        }
+        return ImageBlock(
+            alt = alt,
+            url = normalizeImageTargetUrl(rawTarget),
+            widthPercent = width.coerceIn(25, 100),
+            alignment = align,
+            sideText = side
+        )
+    }
 
     /**
      * Parses standard Markdown into smooth, user-friendly VisualBlocks
@@ -243,30 +286,20 @@ object SmoothMarkdownConverter {
                     continue
                 }
 
-                // Image (![alt|width|align|side:text](url))
+                // Image (![alt|width|align|side:text](url) or ![alt]url)
                 IMAGE_LINE_REGEX.matches(trimmed) -> {
                     val match = IMAGE_LINE_REGEX.find(trimmed)
                     if (match != null) {
-                        val rawAlt = match.groupValues[1]
-                        val parts = rawAlt.split("|")
-                        var alt = ""
-                        var width = 100
-                        var align = "center"
-                        var side = ""
-                        for (rawPart in parts) {
-                            val part = rawPart.trim()
-                            when {
-                                part.endsWith("%") -> width = part.removeSuffix("%").toIntOrNull() ?: 100
-                                (part.toIntOrNull() in 1..100) -> width = part.toInt()
-                                part.equals("left", ignoreCase = true) || part.equals("right", ignoreCase = true) || part.equals("center", ignoreCase = true) -> align = part.lowercase()
-                                rawPart.startsWith("side:") || part.startsWith("side:") -> {
-                                    val rawSide = if (rawPart.startsWith("side:")) rawPart.removePrefix("side:") else part.removePrefix("side:")
-                                    side = rawSide.replace("<br>", "\n").replace("<br/>", "\n").replace("<br />", "\n").replace("&#124;", "|")
-                                }
-                                else -> alt = part
-                            }
-                        }
-                        blocks.add(ImageBlock(alt = alt, url = match.groupValues[2], widthPercent = width.coerceIn(25, 100), alignment = align, sideText = side))
+                        blocks.add(parseImageMetaAndUrl(match.groupValues[1], match.groupValues[2]))
+                    }
+                    i++
+                    continue
+                }
+
+                IMAGE_BARE_LINE_REGEX.matches(trimmed) -> {
+                    val match = IMAGE_BARE_LINE_REGEX.find(trimmed)
+                    if (match != null) {
+                        blocks.add(parseImageMetaAndUrl(match.groupValues[1], match.groupValues[2]))
                     }
                     i++
                     continue
@@ -394,9 +427,28 @@ object SmoothMarkdownConverter {
                     continue
                 }
 
-                // Normal paragraph / text (preserves empty lines and text lines faithfully)
+                // Normal paragraph / text (extract embedded ![alt]url or ![alt](url) into ImageBlocks so exports display media)
                 else -> {
-                    blocks.add(TextBlock(text = line))
+                    val inlineImages = IMAGE_INLINE_REGEX.findAll(line).toList()
+                    if (inlineImages.isNotEmpty()) {
+                        var cursor = 0
+                        for (m in inlineImages) {
+                            val before = line.substring(cursor, m.range.first).trim()
+                            if (before.isNotEmpty()) {
+                                blocks.add(TextBlock(text = before))
+                            }
+                            val rawAlt = m.groupValues[1]
+                            val rawUrl = m.groupValues[2].ifEmpty { m.groupValues[3] }
+                            blocks.add(parseImageMetaAndUrl(rawAlt, rawUrl))
+                            cursor = m.range.last + 1
+                        }
+                        val after = line.substring(cursor).trim()
+                        if (after.isNotEmpty()) {
+                            blocks.add(TextBlock(text = after))
+                        }
+                    } else {
+                        blocks.add(TextBlock(text = line))
+                    }
                     i++
                 }
             }

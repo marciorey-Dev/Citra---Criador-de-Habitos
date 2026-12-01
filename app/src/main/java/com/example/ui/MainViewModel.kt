@@ -1207,23 +1207,59 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun linkHabitToPomodoro(habit: Habit?) {
-        _pomodoroState.update { state ->
-            if (habit == null) {
-                state.copy(linkedHabit = null)
-            } else {
-                val shouldApplyTargetDuration = !state.isRunning && !state.isPaused &&
-                    habit.resolvedVariant == HabitVariant.TIMED && habit.targetValue > 0
-                val targetFocusMins = if (shouldApplyTargetDuration) {
-                    habit.targetValue.coerceIn(5, 120)
-                } else {
-                    state.focusMinutes
-                }
+        if (habit == null) {
+            _pomodoroState.update { it.copy(linkedHabit = null) }
+            return
+        }
+        val current = _pomodoroState.value
+        val isTimed = habit.resolvedVariant == HabitVariant.TIMED && habit.targetValue > 0
+        val alreadyRunningThisHabit = (current.isRunning || current.isPaused) && current.linkedHabit?.id == habit.id
+
+        if (isTimed && !alreadyRunningThisHabit) {
+            timerJob?.cancel()
+            timerJob = null
+            NotificationHelper.cancelTimerEndAlarm(getApplication())
+            TimerForegroundService.stop(getApplication())
+            AlarmRingService.stopAlarm(getApplication())
+            NotificationHelper.cancelTimerAlertNotification(getApplication())
+            preferencesManager.clearPendingTimerCelebration()
+            timerTargetEndTimeMillis = 0L
+            stopwatchStartTimeMillis = 0L
+            currentSessionToken = ""
+
+            val targetFocusMins = habit.targetValue.coerceIn(1, 180)
+            val totalSec = targetFocusMins * 60
+            preferencesManager.saveLastUsedIsStopwatch(false)
+            _pomodoroState.update { state ->
                 state.copy(
                     linkedHabit = habit,
                     selectedCategory = habit.category.ifBlank { state.selectedCategory },
+                    isRunning = false,
+                    isPaused = false,
+                    isStopwatchMode = false,
+                    stopwatchSeconds = 0,
+                    currentPhase = PomodoroPhase.FOCUS,
                     focusMinutes = targetFocusMins,
-                    remainingSeconds = if (shouldApplyTargetDuration) targetFocusMins * 60 else state.remainingSeconds,
-                    totalPhaseSeconds = if (shouldApplyTargetDuration) targetFocusMins * 60 else state.totalPhaseSeconds
+                    remainingSeconds = totalSec,
+                    totalPhaseSeconds = totalSec
+                )
+            }
+        } else {
+            _pomodoroState.update { state ->
+                val targetFocusMins = if (isTimed && !state.isRunning && !state.isPaused) {
+                    habit.targetValue.coerceIn(1, 180)
+                } else {
+                    state.focusMinutes
+                }
+                val applyDuration = isTimed && !state.isRunning && !state.isPaused
+                state.copy(
+                    linkedHabit = habit,
+                    selectedCategory = habit.category.ifBlank { state.selectedCategory },
+                    isStopwatchMode = if (applyDuration) false else state.isStopwatchMode,
+                    currentPhase = if (applyDuration) PomodoroPhase.FOCUS else state.currentPhase,
+                    focusMinutes = targetFocusMins,
+                    remainingSeconds = if (applyDuration) targetFocusMins * 60 else state.remainingSeconds,
+                    totalPhaseSeconds = if (applyDuration) targetFocusMins * 60 else state.totalPhaseSeconds
                 )
             }
         }
@@ -2398,6 +2434,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTask(task: Task) {
         viewModelScope.launch {
             repository.deleteTask(task)
+            if (task.calendarEventId != null || task.syncToCalendar) {
+                com.example.calendar.CalendarContractSyncEngine.deleteTaskEvent(
+                    context = getApplication(),
+                    calendarEventId = task.calendarEventId,
+                    fallbackTitle = task.title
+                )
+                refreshExternalCalendarEvents()
+            }
             if (_pomodoroState.value.linkedTask?.id == task.id) {
                 _pomodoroState.update { it.copy(linkedTask = null) }
             }
@@ -2427,7 +2471,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     title = title,
                     category = category.ifBlank { "Saúde" },
                     iconEmoji = iconEmoji.ifBlank { "✨" },
-                    reminderTime = reminderTime.ifBlank { "08:00" },
+                    reminderTime = reminderTime.trim(),
                     reminderLeadMinutes = reminderLeadMinutes,
                     frequencyDays = frequencyDays.ifBlank { "ALL" },
                     customSoundUri = customSoundUri,
@@ -2440,7 +2484,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
-            _userMessage.emit("Hábito '$title' adicionado (lembrete às $reminderTime)!")
+            val msg = if (reminderTime.isNotBlank()) {
+                "Hábito '$title' adicionado (lembrete às $reminderTime)!"
+            } else {
+                "Hábito '$title' adicionado!"
+            }
+            _userMessage.emit(msg)
         }
     }
 
@@ -2454,6 +2503,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun toggleHabitToday(habit: Habit, dateStr: String = todayString) {
         viewModelScope.launch {
+            val isAlreadyDone = habit.completedDatesCsv.split(",").any { it.trim() == dateStr }
+            if (habit.resolvedVariant == HabitVariant.TIMED && !isAlreadyDone) {
+                vibrate(25)
+                _userMessage.emit("Conclua a sessão de foco de ${habit.targetValue} min para concluir '${habit.title}'.")
+                return@launch
+            }
             vibrate(40)
             val (isDone, consecutiveDays) = repository.toggleHabitTodayWithConsecutiveDays(habit, targetDateStr = dateStr)
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
@@ -3847,10 +3902,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveFinanceBudget(categoryId: String, limitMinor: Long, currencyCode: String) {
+    fun saveFinanceBudget(
+        budgetId: String? = null,
+        categoryId: String,
+        name: String = "",
+        walletName: String = "",
+        limitMinor: Long,
+        currencyCode: String
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
-            val existing = database.financeDao().getAllBudgetsSync().find { it.categoryId == categoryId }
+            val allBudgets = database.financeDao().getAllBudgetsSync()
+            val existing = if (!budgetId.isNullOrBlank()) {
+                allBudgets.find { it.id == budgetId }
+            } else {
+                allBudgets.find {
+                    it.categoryId == categoryId &&
+                        it.walletName.equals(walletName.trim(), ignoreCase = true) &&
+                        it.name.equals(name.trim(), ignoreCase = true)
+                }
+            }
             val budget = (existing ?: FinanceBudget(categoryId = categoryId, limitMinor = limitMinor)).copy(
+                categoryId = categoryId,
+                name = name.trim(),
+                walletName = walletName.trim(),
                 limitMinor = limitMinor,
                 currencyCode = currencyCode,
                 updatedAt = System.currentTimeMillis()
@@ -3871,7 +3945,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val budgets = database.financeDao().getAllBudgetsSync()
             if (budgets.isEmpty()) return@launch
             val entries = database.financeDao().getAllEntriesIncludingDeleted()
-                .filter { it.deletedAt == null && !it.isPlanned && it.type == FinanceEntryType.EXPENSE.id }
+                .filter { it.deletedAt == null && !it.isPlanned && !it.isWalletTransfer() && it.type == FinanceEntryType.EXPENSE.id }
             val rates = database.financeDao().getAllExchangeRatesSync()
             val categories = database.financeDao().getAllCategoriesSync().associateBy { it.id }
 
@@ -3885,7 +3959,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
             budgets.forEach { b ->
                 val spent = entries
-                    .filter { it.categoryId == b.categoryId && it.dateMillis >= monthStart }
+                    .filter {
+                        it.categoryId == b.categoryId &&
+                            it.dateMillis >= monthStart &&
+                            (b.walletName.isBlank() || it.walletName.equals(b.walletName, ignoreCase = true))
+                    }
                     .sumOf { convertFinanceMinorUnits(it.totalAmountMinor, it.currencyCode, b.currencyCode, rates) }
                 val pct = if (b.limitMinor > 0L) ((spent * 100L) / b.limitMinor).toInt() else 0
                 val catName = categories[b.categoryId]?.name ?: "Categoria"

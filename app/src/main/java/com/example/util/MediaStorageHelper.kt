@@ -121,30 +121,88 @@ object MediaStorageHelper {
      * - Relative path in Documents/Citra Docs/ or downloads
      */
     fun openInputStream(context: Context, source: String): InputStream? {
-        if (source.isBlank()) return null
+        val cleanSource = source.trim()
+            .removePrefix("<")
+            .removeSuffix(">")
+            .trim()
+        if (cleanSource.isBlank()) return null
         return try {
             when {
-                source.startsWith("content://") -> {
-                    context.contentResolver.openInputStream(Uri.parse(source))
+                cleanSource.startsWith("http://", ignoreCase = true) ||
+                    cleanSource.startsWith("https://", ignoreCase = true) -> {
+                    val cachedFile = resolveCachedExternalImage(context, cleanSource)
+                        ?: downloadAndCacheExternalImage(context, cleanSource)?.let { File(it) }
+                    if (cachedFile != null && cachedFile.exists() && cachedFile.canRead()) {
+                        cachedFile.inputStream()
+                    } else {
+                        null
+                    }
                 }
-                source.startsWith("file://") -> {
-                    val path = Uri.parse(source).path ?: source.removePrefix("file://")
-                    val f = File(path)
-                    if (f.exists() && f.canRead()) f.inputStream() else null
+                cleanSource.startsWith("data:image/", ignoreCase = true) && cleanSource.contains("base64,", ignoreCase = true) -> {
+                    val b64 = cleanSource.substringAfter("base64,", "")
+                    if (b64.isNotBlank()) Base64.decode(b64, Base64.DEFAULT).inputStream() else null
                 }
-                source.startsWith("/") -> {
-                    val f = File(source)
-                    if (f.exists() && f.canRead()) f.inputStream() else null
+                cleanSource.startsWith("content://") -> {
+                    try {
+                        context.contentResolver.openInputStream(Uri.parse(cleanSource))
+                            ?: resolveExistingCitraFile(context, cleanSource)?.inputStream()
+                    } catch (_: Exception) {
+                        resolveExistingCitraFile(context, cleanSource)?.inputStream()
+                    }
+                }
+                cleanSource.startsWith("file://") -> {
+                    val parsedPath = Uri.parse(cleanSource).path ?: cleanSource.removePrefix("file://")
+                    val direct = File(parsedPath)
+                    if (direct.exists() && direct.canRead()) {
+                        direct.inputStream()
+                    } else {
+                        val decodedPath = try {
+                            URLDecoder.decode(cleanSource.removePrefix("file://"), "UTF-8")
+                        } catch (_: Exception) {
+                            parsedPath
+                        }
+                        val decodedFile = File(decodedPath)
+                        if (decodedFile.exists() && decodedFile.canRead()) {
+                            decodedFile.inputStream()
+                        } else {
+                            resolveExistingCitraFile(context, cleanSource)?.inputStream()
+                        }
+                    }
+                }
+                cleanSource.startsWith("/") -> {
+                    val f = File(cleanSource)
+                    if (f.exists() && f.canRead()) {
+                        f.inputStream()
+                    } else {
+                        val decoded = try {
+                            URLDecoder.decode(cleanSource, "UTF-8")
+                        } catch (_: Exception) {
+                            cleanSource
+                        }
+                        val df = File(decoded)
+                        if (df.exists() && df.canRead()) df.inputStream()
+                        else resolveExistingCitraFile(context, cleanSource)?.inputStream()
+                    }
                 }
                 else -> {
-                    // Check Documents/Citra Docs/ or fallback app dirs
-                    val inDocs = File(CitraDocsFileManager.getDocsFolder(context), source)
-                    if (inDocs.exists() && inDocs.canRead()) {
-                        inDocs.inputStream()
-                    } else {
-                        val inFiles = File(context.filesDir, source)
-                        if (inFiles.exists() && inFiles.canRead()) inFiles.inputStream() else null
-                    }
+                    val candidateDirs = buildList {
+                        add(getCitraPicFolder(context))
+                        add(CitraDocsFileManager.getDocsFolder(context))
+                        add(File(context.filesDir, "Citra Pic"))
+                        add(File(context.filesDir, "images"))
+                        add(File(context.filesDir, "note_backgrounds"))
+                        add(context.filesDir)
+                        add(context.cacheDir)
+                        context.getExternalFilesDir(Environment.DIRECTORY_PICTURES)?.let { add(it) }
+                    }.distinctBy { it.absolutePath }
+
+                    val fileNameOnly = cleanSource.substringAfterLast('/').substringAfterLast('\\')
+                    val match = candidateDirs.asSequence()
+                        .flatMap { dir ->
+                            sequenceOf(File(dir, cleanSource), File(dir, fileNameOnly))
+                        }
+                        .firstOrNull { it.exists() && it.isFile && it.canRead() }
+                    match?.inputStream()
                 }
             }
         } catch (e: Exception) {

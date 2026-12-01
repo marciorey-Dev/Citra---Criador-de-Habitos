@@ -106,11 +106,12 @@ fun MarkdownViewer(
                 continue
             }
 
-            // 5. Image syntax: ![alt](url)
-            val imgMatch = Regex("^!\\[(.*?)\\]\\((.*?)\\)$").find(trimmed)
+            // 5. Image syntax: ![alt](url) or ![alt]url
+            val imgMatch = Regex("^!\\[(?!audio:)([^\\]\\n]*)\\]\\(([^)\\n]*)\\)$").find(trimmed)
+                ?: Regex("^!\\[(?!audio:)([^\\]\\n]*)\\]\\s*([^(\\s][^\\n]*)$").find(trimmed)
             if (imgMatch != null) {
                 val alt = imgMatch.groupValues[1]
-                val url = imgMatch.groupValues[2]
+                val url = imgMatch.groupValues[2].trim().removePrefix("<").removeSuffix(">")
                 MarkdownImageView(alt = alt, url = url)
                 i++
                 continue

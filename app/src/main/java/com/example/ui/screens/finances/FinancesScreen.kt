@@ -74,15 +74,17 @@ import com.example.data.model.FinanceCurrency
 import com.example.data.model.FinanceEntry
 import com.example.data.model.FinanceEntryType
 import com.example.data.model.convertFinanceMinorUnits
+import com.example.data.model.datePickerUtcMillisToLocalMillis
 import com.example.data.model.formatFinanceAmount
 import com.example.data.model.formatMinorUnitsForInput
+import com.example.data.model.localMillisToDatePickerUtcMillis
 import com.example.data.model.parseDecimalToMinorUnits
+import com.example.data.model.resolveAnchoredEntryDateMillis
 import com.example.ui.MainViewModel
 import com.example.ui.theme.GreenAccent
 import com.example.ui.tutorial.CitraTutorialArea
 import com.example.ui.tutorial.tutorialTarget
 import com.example.util.squashBounceClickable
-import java.util.Calendar
 
 private data class FinanceSubTabItem(
     val title: String,
@@ -155,11 +157,14 @@ fun FinancesScreen(
 
     var selectedSubTab by rememberSaveable { mutableIntStateOf(0) }
 
-    var periodMode by remember { mutableStateOf(FinancePeriodMode.MONTH) }
+    var periodMode by remember { mutableStateOf(FinancePeriodMode.DAY) }
     var anchorMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var customStartMillis by remember { mutableLongStateOf(System.currentTimeMillis() - 7L * 86_400_000L) }
     var customEndMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var showCustomRangePicker by remember { mutableStateOf(false) }
+
+    var summaryChartMode by remember { mutableStateOf(FinanceEntryType.EXPENSE) }
+    var movementsTypeFilter by remember { mutableStateOf(MovementTypeFilter.ALL) }
 
     var showEntryEditor by remember { mutableStateOf(false) }
     var editingEntry by remember { mutableStateOf<FinanceEntry?>(null) }
@@ -174,6 +179,7 @@ fun FinancesScreen(
     var showBudgetsDialog by remember { mutableStateOf(false) }
     var showRecurringDialog by remember { mutableStateOf(false) }
     var showCalculatorDialog by remember { mutableStateOf(false) }
+    var showFinanceQuickSettings by remember { mutableStateOf(false) }
     var completingPlannedEntry by remember { mutableStateOf<FinanceEntry?>(null) }
 
     val (periodStartMillis, periodEndMillis, periodTitle) = remember(
@@ -335,6 +341,10 @@ fun FinancesScreen(
                             realEntries = realEntries,
                             categoryMap = categoryMap,
                             exchangeRates = exchangeRates,
+                            budgets = budgets,
+                            wallets = wallets,
+                            chartMode = summaryChartMode,
+                            onChartModeChange = { summaryChartMode = it },
                             periodMode = periodMode,
                             periodStartMillis = periodStartMillis,
                             periodEndMillis = periodEndMillis,
@@ -346,7 +356,8 @@ fun FinancesScreen(
                             onOpenCustomRangePicker = { showCustomRangePicker = true },
                             onOpenCurrencyPicker = { currencyMenuExpanded = true },
                             onToggleHideValues = { viewModel.setFinanceHideValues(!hideValues) },
-                            onOpenFinanceSettings = onOpenFinanceSettings,
+                            onOpenFinanceSettings = { showFinanceQuickSettings = true },
+                            onOpenBudgets = { showBudgetsDialog = true },
                             onOpenNewEntry = { type ->
                                 editingEntry = null
                                 editorInitialType = type
@@ -359,6 +370,8 @@ fun FinancesScreen(
                             realEntries = realEntries,
                             categoryMap = categoryMap,
                             hideValues = hideValues,
+                            typeFilter = movementsTypeFilter,
+                            onTypeFilterChange = { movementsTypeFilter = it },
                             periodMode = periodMode,
                             periodStartMillis = periodStartMillis,
                             periodEndMillis = periodEndMillis,
@@ -396,7 +409,7 @@ fun FinancesScreen(
                                 }
                             },
                             onOpenCalculator = { showCalculatorDialog = true },
-                            onOpenFinanceSettings = onOpenFinanceSettings
+                            onOpenFinanceSettings = { showFinanceQuickSettings = true }
                         )
                     }
                 }
@@ -415,7 +428,15 @@ fun FinancesScreen(
             ExtendedFloatingActionButton(
                 onClick = {
                     editingEntry = null
-                    editorInitialType = FinanceEntryType.EXPENSE
+                    editorInitialType = when (selectedSubTab) {
+                        0 -> summaryChartMode
+                        1 -> if (movementsTypeFilter == MovementTypeFilter.INCOME) {
+                            FinanceEntryType.INCOME
+                        } else {
+                            FinanceEntryType.EXPENSE
+                        }
+                        else -> FinanceEntryType.EXPENSE
+                    }
                     defaultEditorIsPlanned = false
                     showEntryEditor = true
                 },
@@ -444,16 +465,20 @@ fun FinancesScreen(
     // Custom Date Range Picker Dialog
     if (showCustomRangePicker) {
         val rangeState = rememberDateRangePickerState(
-            initialSelectedStartDateMillis = customStartMillis,
-            initialSelectedEndDateMillis = customEndMillis
+            initialSelectedStartDateMillis = localMillisToDatePickerUtcMillis(customStartMillis),
+            initialSelectedEndDateMillis = localMillisToDatePickerUtcMillis(customEndMillis)
         )
         DatePickerDialog(
             onDismissRequest = { showCustomRangePicker = false },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        rangeState.selectedStartDateMillis?.let { customStartMillis = it }
-                        rangeState.selectedEndDateMillis?.let { customEndMillis = it }
+                        rangeState.selectedStartDateMillis?.let {
+                            customStartMillis = datePickerUtcMillisToLocalMillis(it, customStartMillis)
+                        }
+                        rangeState.selectedEndDateMillis?.let {
+                            customEndMillis = datePickerUtcMillisToLocalMillis(it, customEndMillis)
+                        }
                         showCustomRangePicker = false
                     }
                 ) {
@@ -475,6 +500,11 @@ fun FinancesScreen(
 
     // Add / Edit Entry Dialog
     if (showEntryEditor) {
+        val newEntryDateMillis = if (periodMode == FinancePeriodMode.CUSTOM) {
+            resolveAnchoredEntryDateMillis(customStartMillis)
+        } else {
+            resolveAnchoredEntryDateMillis(anchorMillis)
+        }
         FinanceEntryEditorDialog(
             existingEntry = editingEntry,
             initialType = editorInitialType,
@@ -483,7 +513,7 @@ fun FinancesScreen(
             allCategories = allCategories,
             wallets = wallets,
             initialIsPlanned = defaultEditorIsPlanned,
-            initialDateMillis = anchorMillis,
+            initialDateMillis = editingEntry?.dateMillis ?: newEntryDateMillis,
             onDismiss = {
                 showEntryEditor = false
                 editingEntry = null
@@ -579,6 +609,8 @@ fun FinancesScreen(
         FinanceWalletsDialog(
             wallets = wallets,
             entries = entries,
+            budgets = budgets,
+            exchangeRates = exchangeRates,
             defaultCurrency = activeCurrency,
             hideValues = hideValues,
             onDismiss = { showWalletsDialog = false },
@@ -589,34 +621,42 @@ fun FinancesScreen(
     }
 
     if (showBudgetsDialog) {
-        val monthExpensesByCat = remember(realEntries, activeCurrency, exchangeRates) {
-            val cal = Calendar.getInstance()
-            cal.set(cal.get(Calendar.YEAR), cal.get(Calendar.MONTH), 1, 0, 0, 0)
-            cal.set(Calendar.MILLISECOND, 0)
-            val start = cal.timeInMillis
-            realEntries
-                .filter { it.type == FinanceEntryType.EXPENSE.id && it.dateMillis >= start }
-                .groupBy { it.categoryId }
-                .mapValues { (_, list) ->
-                    list.sumOf {
-                        convertFinanceMinorUnits(
-                            it.totalAmountMinor,
-                            it.currencyCode,
-                            activeCurrency.code,
-                            exchangeRates
-                        )
-                    }
-                }
-        }
         FinanceBudgetsDialog(
             budgets = budgets,
             categories = allCategories,
-            monthExpensesByCategory = monthExpensesByCat,
+            wallets = wallets,
+            realEntries = realEntries,
+            exchangeRates = exchangeRates,
             defaultCurrency = activeCurrency,
             hideValues = hideValues,
             onDismiss = { showBudgetsDialog = false },
-            onSaveBudget = { catId, limit, curr -> viewModel.saveFinanceBudget(catId, limit, curr) },
+            onSaveBudget = { budgetId, catId, budgetName, walletName, limit, curr ->
+                viewModel.saveFinanceBudget(
+                    budgetId = budgetId,
+                    categoryId = catId,
+                    name = budgetName,
+                    walletName = walletName,
+                    limitMinor = limit,
+                    currencyCode = curr
+                )
+            },
             onDeleteBudget = { viewModel.deleteFinanceBudget(it) }
+        )
+    }
+
+    if (showFinanceQuickSettings) {
+        val biometricEnabled by viewModel.financeBiometricEnabled.collectAsState()
+        FinanceQuickSettingsDialog(
+            defaultCurrencyCode = defaultCurrencyCode,
+            hideValues = hideValues,
+            currentPin = pinCode,
+            currentBiometric = biometricEnabled,
+            onSelectCurrency = { curr -> viewModel.setFinanceDefaultCurrency(curr.code) },
+            onToggleHideValues = { viewModel.setFinanceHideValues(it) },
+            onSaveLock = { pin, bio -> viewModel.setFinanceLock(pin, bio) },
+            onEraseAllData = { viewModel.eraseAllFinanceData() },
+            onOpenGeneralSettings = onOpenFinanceSettings,
+            onDismiss = { showFinanceQuickSettings = false }
         )
     }
 

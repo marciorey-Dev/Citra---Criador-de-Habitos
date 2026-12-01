@@ -2,10 +2,13 @@ package com.example.ui.screens.organization
 
 import android.app.TimePickerDialog
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,6 +16,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -33,6 +37,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Category
@@ -313,6 +319,10 @@ fun HabitsSubTab(
             onConfirm = { updated ->
                 viewModel.updateHabit(updated)
                 habitToEdit = null
+            },
+            onDelete = {
+                habitToDelete = habitToEdit
+                habitToEdit = null
             }
         )
     }
@@ -331,6 +341,7 @@ fun HabitsSubTab(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HabitItemCard(
     habit: Habit,
@@ -361,7 +372,7 @@ fun HabitItemCard(
                 val nowMinutes = now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE)
                 val reminderMinutes = rHour * 60 + rMin
                 nowMinutes >= reminderMinutes
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 false
             }
         }
@@ -369,32 +380,35 @@ fun HabitItemCard(
 
     val isDark = isAppDarkTheme()
     val cardContainer = when {
-        isRelapsedToday -> if (isDark) Color(0xFF2E1C1D) else MaterialTheme.colorScheme.surface
-        isDoneToday -> if (isDark) Color(0xFF1E2F23) else MaterialTheme.colorScheme.surface
-        isExpiredToday -> if (isDark) Color(0xFF2E1C1D) else MaterialTheme.colorScheme.surface
+        isRelapsedToday -> if (isDark) Color(0xFF2B1C1E) else MaterialTheme.colorScheme.surface
+        isDoneToday -> if (isDark) Color(0xFF1D2C22) else MaterialTheme.colorScheme.surface
+        isExpiredToday -> if (isDark) Color(0xFF2B1E1D) else MaterialTheme.colorScheme.surface
         else -> MaterialTheme.colorScheme.surface
     }
 
     val cardBorder = when {
-        isRelapsedToday -> MaterialTheme.colorScheme.error.copy(alpha = 0.65f)
-        isDoneToday -> if (isDark) Color(0xFF34D399).copy(alpha = 0.5f) else Color(0xFF86EFAC)
-        isExpiredToday -> if (isDark) Color(0xFFF87171).copy(alpha = 0.6f) else Color(0xFFFCA5A5)
+        isRelapsedToday -> MaterialTheme.colorScheme.error.copy(alpha = 0.55f)
+        isDoneToday -> if (isDark) Color(0xFF34D399).copy(alpha = 0.45f) else Color(0xFF86EFAC)
+        isExpiredToday -> if (isDark) Color(0xFFF87171).copy(alpha = 0.5f) else Color(0xFFF6C2B5)
         else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
     }
 
     Card(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(22.dp),
         colors = CardDefaults.cardColors(containerColor = cardContainer),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (isDoneToday) 0.dp else 1.5.dp),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (isDoneToday) 0.dp else 1.dp),
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                width = if (isExpiredToday) 1.5.dp else 1.dp,
+                width = 1.dp,
                 color = cardBorder,
-                shape = RoundedCornerShape(20.dp)
+                shape = RoundedCornerShape(22.dp)
             )
-            .clip(RoundedCornerShape(20.dp))
-            .clickable { onEdit() }
+            .clip(RoundedCornerShape(22.dp))
+            .combinedClickable(
+                onClick = onEdit,
+                onLongClick = onDelete
+            )
             .testTag("habit_item_${habit.id}")
     ) {
         Column(
@@ -403,7 +417,7 @@ fun HabitItemCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // Top Badges Row: Category + Lead Reminder + Status Pill
+            // 1. Top Metadata Row: Category Pill + Lead Reminder Pill + Status Pill + Journal Shortcut
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -412,27 +426,33 @@ fun HabitItemCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier.weight(1f, fill = false)
+                    modifier = Modifier.weight(1f)
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.secondaryContainer
+                        color = if (isDark) {
+                            MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                        } else {
+                            Color(0xFFE8F6EB)
+                        }
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Icon(
                                 imageVector = habitCategoryIconFor(habit.category),
                                 contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.size(14.dp)
+                                tint = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else Color(0xFF236E38),
+                                modifier = Modifier.size(13.dp)
                             )
                             Text(
                                 text = habit.category,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else Color(0xFF1B4D29),
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -442,117 +462,132 @@ fun HabitItemCard(
                     if (habit.reminderLeadMinutes > 0) {
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                            color = if (isDark) DarkSurfaceContainerHigh else Color(0xFFF3EFE8)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Alarm,
+                                    imageVector = Icons.Default.Schedule,
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.size(13.dp)
+                                    modifier = Modifier.size(12.dp)
                                 )
                                 Text(
                                     text = "${habit.reminderLeadMinutes}m antes",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    fontSize = 10.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
                                 )
                             }
                         }
                     }
-                }
 
-                Spacer(modifier = Modifier.width(6.dp))
-
-                // Status Pill
-                val (statusBg, statusDot, statusText, statusFg) = when {
-                    isRelapsedToday -> listOf(
-                        MaterialTheme.colorScheme.errorContainer,
-                        MaterialTheme.colorScheme.error,
-                        "Recaída hoje",
-                        MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    isDoneToday -> listOf(
-                        MaterialTheme.colorScheme.secondaryContainer,
-                        MaterialTheme.colorScheme.secondary,
-                        if (variant == HabitVariant.AVOID) "Dia limpo" else "Concluído",
-                        MaterialTheme.colorScheme.onSecondaryContainer
-                    )
-                    isExpiredToday -> listOf(
-                        MaterialTheme.colorScheme.errorContainer,
-                        MaterialTheme.colorScheme.error,
-                        "Expirado",
-                        MaterialTheme.colorScheme.onErrorContainer
-                    )
-                    else -> listOf(
-                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.85f),
-                        MaterialTheme.colorScheme.tertiary,
-                        "Pendente hoje",
-                        MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = statusBg as Color
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(7.dp)
-                                .background(statusDot as Color, CircleShape)
+                    val (statusBg, statusDot, statusText, statusFg) = when {
+                        isRelapsedToday -> listOf(
+                            MaterialTheme.colorScheme.errorContainer,
+                            MaterialTheme.colorScheme.error,
+                            "Recaída",
+                            MaterialTheme.colorScheme.onErrorContainer
                         )
-                        Text(
-                            text = statusText as String,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = statusFg as Color
+                        isDoneToday -> listOf(
+                            if (isDark) Color(0xFF1F3B27) else Color(0xFFE8F6EB),
+                            Color(0xFF2E7D32),
+                            if (variant == HabitVariant.AVOID) "Dia limpo" else "Concluído",
+                            if (isDark) Color(0xFFA7F3D0) else Color(0xFF1B5E20)
+                        )
+                        isExpiredToday -> listOf(
+                            if (isDark) Color(0xFF3E221D) else Color(0xFFFCEEE9),
+                            Color(0xFFD84315),
+                            "Expirado",
+                            if (isDark) Color(0xFFFFB4A1) else Color(0xFFB73812)
+                        )
+                        else -> listOf(
+                            if (isDark) DarkSurfaceContainerHigh else Color(0xFFFFF4E6),
+                            Color(0xFFEA7A1E),
+                            "Pendente hoje",
+                            if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFB45309)
                         )
                     }
+
+                    Surface(
+                        shape = CircleShape,
+                        color = statusBg as Color
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(6.dp)
+                                    .background(statusDot as Color, CircleShape)
+                            )
+                            Text(
+                                text = statusText as String,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = statusFg as Color,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                IconButton(
+                    onClick = onOpenJournal,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("habit_journal_btn_${habit.id}")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                        contentDescription = "Abrir Diário do Hábito",
+                        tint = if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                        },
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
 
-            // Main Body Row: Visual Avatar + Info Block + Check-in Button & Delete
+            // 2. Main Identity Row: Rounded Square Icon + Title/Schedule + Single Check Circle
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                // Visual Icon Avatar
                 Box(
                     modifier = Modifier
-                        .size(54.dp)
+                        .size(52.dp)
                         .background(
                             color = when {
-                                isDoneToday -> if (isDark) Color(0xFF1E3827) else Color(0xFFE8F5E9)
-                                isExpiredToday -> if (isDark) Color(0xFF381E1E) else Color(0xFFFFEBEE)
-                                else -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFF7F1E9)
+                                isDoneToday -> if (isDark) Color(0xFF1E3827) else Color(0xFFE5F4EA)
+                                isExpiredToday -> if (isDark) Color(0xFF3A221D) else Color(0xFFFEE5D9)
+                                variant == HabitVariant.TIMED -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFE2F1EE)
+                                else -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFF6EFE5)
                             },
-                            shape = CircleShape
+                            shape = RoundedCornerShape(16.dp)
                         ),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text(text = habit.iconEmoji.ifBlank { "🍊" }, fontSize = 26.sp)
+                    Text(text = habit.iconEmoji.ifBlank { "🍊" }, fontSize = 24.sp)
                 }
 
-                // Info Block
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = habit.title,
                         style = MaterialTheme.typography.titleMedium,
-                        fontSize = 18.sp,
+                        fontSize = 17.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (isExpiredToday && !isDoneToday) {
-                            MaterialTheme.colorScheme.error
-                        } else {
-                            MaterialTheme.colorScheme.onSurface
-                        },
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -561,190 +596,190 @@ fun HabitItemCard(
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Schedule,
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                         Text(
-                            text = "${habit.reminderTime} • ${habit.getFrequencyLabel()}",
+                            text = "${habit.reminderTime}  •  ${habit.getFrequencyLabel()}",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Text(
-                            text = "•",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                        Icon(
-                            imageVector = Icons.Default.AutoAwesome,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Text(
-                            text = if (variant == HabitVariant.AVOID) "${habit.currentStreak}d limpo" else "${habit.calculateWeeklyStreak()} dias seguidos",
-                            style = MaterialTheme.typography.bodySmall,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-
-                    if (variant != HabitVariant.CHECK || habit.resolvedJournalMode != HabitJournalMode.NONE) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (variant != HabitVariant.CHECK) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-                                ) {
-                                    Text(
-                                        text = habit.getVariantTargetSummary().ifBlank { variant.label },
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                            if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
-                                Surface(
-                                    shape = CircleShape,
-                                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f)
-                                ) {
-                                    Text(
-                                        text = "Diário auto",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
                 }
 
-                // Journal, Check-in & Delete Actions
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = if (isDoneToday) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        if (isDark) DarkSurfaceContainerHigh else Color(0xFFF3EFEA)
+                    },
+                    shadowElevation = if (isDoneToday) 2.dp else 0.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable { onToggleToday() }
+                        .then(if (isFirst) Modifier.tutorialTarget("habits_checkin_first_item") else Modifier)
+                        .testTag("habit_toggle_${habit.id}")
                 ) {
-                    IconButton(
-                        onClick = onOpenJournal,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("habit_journal_btn_${habit.id}")
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Icon(
-                            imageVector = Icons.Default.MenuBook,
-                            contentDescription = "Abrir Diário do Hábito",
-                            tint = if (habit.resolvedJournalMode != HabitJournalMode.NONE) {
-                                MaterialTheme.colorScheme.primary
+                            imageVector = if (variant == HabitVariant.TIMED && !isDoneToday) {
+                                Icons.Default.Timer
                             } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                                Icons.Default.Check
                             },
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-
-                    Surface(
-                        shape = CircleShape,
-                        color = if (isDoneToday) {
-                            MaterialTheme.colorScheme.secondary
-                        } else {
-                            if (isDark) DarkSurfaceContainerHigh else Color(0xFFF0E8DC)
-                        },
-                        shadowElevation = if (isDoneToday) 2.dp else 0.dp,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .clickable { onToggleToday() }
-                            .then(if (isFirst) Modifier.tutorialTarget("habits_checkin_first_item") else Modifier)
-                            .testTag("habit_toggle_${habit.id}")
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = if (isDoneToday) Icons.Default.Check else Icons.Default.Done,
-                                contentDescription = "Marcar Hábito",
-                                tint = if (isDoneToday) {
-                                    MaterialTheme.colorScheme.onSecondary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                                modifier = Modifier.size(24.dp)
-                            )
-                        }
-                    }
-
-                    IconButton(
-                        onClick = onDelete,
-                        modifier = Modifier.size(48.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Excluir Hábito",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                            modifier = Modifier.size(19.dp)
+                            contentDescription = if (variant == HabitVariant.TIMED && !isDoneToday) {
+                                "Conclua o foco para marcar este hábito"
+                            } else {
+                                "Marcar Hábito"
+                            },
+                            tint = if (isDoneToday) {
+                                MaterialTheme.colorScheme.onSecondary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                            },
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
             }
 
-            // Variant-Specific Progress & Controls Row
+            // 3. Variant Inner Highlight Card + Progress Bar
+            val innerBoxBg = if (isDark) DarkSurfaceContainerHigh.copy(alpha = 0.72f) else Color(0xFFFAF6F0)
+            val innerBoxBorder = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f)
+            val actionGreenBg = if (isDark) MaterialTheme.colorScheme.secondaryContainer else Color(0xFFE6F6EB)
+            val actionGreenFg = if (isDark) MaterialTheme.colorScheme.onSecondaryContainer else Color(0xFF1B5E20)
+
             when (variant) {
                 HabitVariant.NUMERIC -> {
                     val target = habit.targetValue.coerceAtLeast(1)
                     val progress = (todayLog?.progressValue ?: 0).coerceAtLeast(0)
-                    val ratio = (progress.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                    val rawRatio = (progress.toFloat() / target.toFloat()).coerceIn(0f, 1f)
+                    val animatedRatio by animateFloatAsState(targetValue = rawRatio, label = "numericProgress")
                     val unitLabel = habit.unit.trim().ifBlank { "un." }
                     val step = habit.stepValue.coerceAtLeast(1)
+                    val bonusAmount = (progress - target).coerceAtLeast(0)
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = innerBoxBg,
+                            border = BorderStroke(1.dp, innerBoxBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "$progress / $target $unitLabel",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDoneToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                            )
-                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                OutlinedButton(
-                                    onClick = { onStepNumeric(-step) },
-                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("habit_numeric_dec_${habit.id}")
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
                                 ) {
-                                    Text("-$step", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Text(
+                                        text = "PROGRESSO ATUAL",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Text(
+                                            text = "$progress",
+                                            fontSize = 21.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "/ $target $unitLabel",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        if (bonusAmount > 0) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = Color(0xFFFFE5D0)
+                                            ) {
+                                                Text(
+                                                    text = "+$bonusAmount bônus",
+                                                    fontSize = 10.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = Color(0xFFC2410C),
+                                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
-                                FilledTonalButton(
-                                    onClick = { onStepNumeric(step) },
-                                    contentPadding = PaddingValues(horizontal = 12.dp),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .heightIn(min = 48.dp)
-                                        .testTag("habit_numeric_inc_${habit.id}")
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("+$step", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = if (isDark) DarkSurfaceContainer else Color(0xFFEFECE7),
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable { onStepNumeric(-step) }
+                                            .testTag("habit_numeric_dec_${habit.id}")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(
+                                                text = "-$step",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+
+                                    FilledTonalButton(
+                                        onClick = { onStepNumeric(step) },
+                                        contentPadding = PaddingValues(horizontal = 14.dp),
+                                        shape = CircleShape,
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = actionGreenBg,
+                                            contentColor = actionGreenFg
+                                        ),
+                                        modifier = Modifier
+                                            .heightIn(min = 48.dp)
+                                            .testTag("habit_numeric_inc_${habit.id}")
+                                    ) {
+                                        Text(
+                                            text = if (unitLabel.length <= 6) "+$step $unitLabel" else "+$step",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 12.5.sp
+                                        )
+                                    }
                                 }
                             }
                         }
+
                         LinearProgressIndicator(
-                            progress = { ratio },
+                            progress = { if (rawRatio > 0f) animatedRatio.coerceAtLeast(0.03f) else 0f },
+                            color = if (isDoneToday) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary,
+                            trackColor = if (isDark) DarkSurfaceContainerHigh else Color(0xFFEDE6DC),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -756,35 +791,77 @@ fun HabitItemCard(
                 HabitVariant.TIMED -> {
                     val targetMin = habit.targetValue.coerceAtLeast(1)
                     val elapsedMin = maxOf(todayLog?.focusedMinutes ?: 0, todayLog?.progressValue ?: 0).coerceAtLeast(0)
-                    val ratio = (elapsedMin.toFloat() / targetMin.toFloat()).coerceIn(0f, 1f)
+                    val rawRatio = (elapsedMin.toFloat() / targetMin.toFloat()).coerceIn(0f, 1f)
+                    val animatedRatio by animateFloatAsState(targetValue = rawRatio, label = "timedProgress")
 
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = innerBoxBg,
+                            border = BorderStroke(1.dp, innerBoxBorder),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = "$elapsedMin / $targetMin min hoje",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.Bold,
-                                color = if (isDoneToday) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                            )
-                            FilledTonalButton(
-                                onClick = onStartTimedFocus,
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 14.dp),
+                            Row(
                                 modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("habit_start_focus_${habit.id}")
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Iniciar Foco", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "TEMPO DE FOCO",
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = 0.6.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.Bottom,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "$elapsedMin",
+                                            fontSize = 21.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Text(
+                                            text = "/ $targetMin min",
+                                            fontSize = 12.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.padding(bottom = 2.dp)
+                                        )
+                                    }
+                                }
+
+                                FilledTonalButton(
+                                    onClick = onStartTimedFocus,
+                                    shape = CircleShape,
+                                    contentPadding = PaddingValues(horizontal = 16.dp),
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = actionGreenBg,
+                                        contentColor = actionGreenFg
+                                    ),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("habit_start_focus_${habit.id}")
+                                ) {
+                                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Iniciar Foco", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
+
                         LinearProgressIndicator(
-                            progress = { ratio },
+                            progress = { animatedRatio },
+                            color = if (isDoneToday) Color(0xFF2E7D32) else MaterialTheme.colorScheme.primary,
+                            trackColor = if (isDark) DarkSurfaceContainerHigh else Color(0xFFEDE6DC),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(6.dp)
@@ -794,41 +871,77 @@ fun HabitItemCard(
                 }
 
                 HabitVariant.AVOID -> {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = innerBoxBg,
+                        border = BorderStroke(1.dp, innerBoxBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        FilledTonalButton(
-                            onClick = { onMarkAvoid(false) },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (isCleanToday) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceVariant
-                            ),
+                        Column(
                             modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("habit_avoid_clean_${habit.id}")
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Dia Limpo", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "ABSTINÊNCIA",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = 0.6.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${habit.currentStreak}d limpo • recorde ${habit.bestStreak}d",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isRelapsedToday) MaterialTheme.colorScheme.error else actionGreenFg
+                                )
+                            }
 
-                        OutlinedButton(
-                            onClick = { onMarkAvoid(true) },
-                            shape = CircleShape,
-                            colors = ButtonDefaults.outlinedButtonColors(
-                                contentColor = MaterialTheme.colorScheme.error
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp)
-                                .testTag("habit_avoid_relapse_${habit.id}")
-                        ) {
-                            Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Recaída", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                FilledTonalButton(
+                                    onClick = { onMarkAvoid(false) },
+                                    shape = CircleShape,
+                                    colors = ButtonDefaults.filledTonalButtonColors(
+                                        containerColor = actionGreenBg,
+                                        contentColor = actionGreenFg
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("habit_avoid_clean_${habit.id}")
+                                ) {
+                                    Icon(Icons.Default.Shield, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Dia Limpo", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+
+                                OutlinedButton(
+                                    onClick = { onMarkAvoid(true) },
+                                    shape = CircleShape,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.35f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        contentColor = MaterialTheme.colorScheme.error
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("habit_avoid_relapse_${habit.id}")
+                                ) {
+                                    Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text("Recaída", fontSize = 12.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
                         }
                     }
                 }
@@ -836,17 +949,17 @@ fun HabitItemCard(
                 HabitVariant.CHECK -> Unit
             }
 
-            // Week Day Indicator Pills (S T Q Q S S D)
+            // 4. Footer Row: Thin Divider + "Frequência semanal" + Compact Day Circles (D S T Q Q S S)
             val completedSet = remember(habit.completedDatesCsv) {
                 habit.completedDatesCsv.split(",").map { it.trim() }.toSet()
             }
             val weekDays = remember {
                 val list = mutableListOf<Pair<String, String>>()
                 val cal = Calendar.getInstance()
-                cal.firstDayOfWeek = Calendar.MONDAY
-                cal.set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+                cal.firstDayOfWeek = Calendar.SUNDAY
+                cal.set(Calendar.DAY_OF_WEEK, Calendar.SUNDAY)
                 val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
-                val dayLabels = listOf("S", "T", "Q", "Q", "S", "S", "D")
+                val dayLabels = listOf("D", "S", "T", "Q", "Q", "S", "S")
                 for (i in 0..6) {
                     list.add(Pair(dayLabels[i], sdf.format(cal.time)))
                     cal.add(Calendar.DAY_OF_MONTH, 1)
@@ -855,44 +968,57 @@ fun HabitItemCard(
             }
             val todaySdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
 
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
+            )
+
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                weekDays.forEach { (label, dateStr) ->
-                    val isCompleted = completedSet.contains(dateStr)
-                    val isToday = dateStr == todaySdf
-                    val isPast = dateStr < todaySdf
+                Text(
+                    text = "Frequência semanal",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
 
-                    val pillBg = when {
-                        isCompleted -> MaterialTheme.colorScheme.secondary
-                        isToday -> MaterialTheme.colorScheme.primary
-                        isPast -> MaterialTheme.colorScheme.error // Vermelho para dia pulado sem apagar histórico
-                        else -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFF0E8DC)
-                    }
-                    val pillFg = when {
-                        isCompleted -> MaterialTheme.colorScheme.onSecondary
-                        isToday -> MaterialTheme.colorScheme.onPrimary
-                        isPast -> MaterialTheme.colorScheme.onError
-                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                    }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    weekDays.forEach { (label, dateStr) ->
+                        val isCompleted = completedSet.contains(dateStr)
+                        val isToday = dateStr == todaySdf
+                        val isPast = dateStr < todaySdf
 
-                    Surface(
-                        shape = CircleShape,
-                        color = pillBg,
-                        shadowElevation = if (isToday || isCompleted) 1.dp else 0.dp,
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Text(
-                                text = label,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = if (isToday || isCompleted) FontWeight.Bold else FontWeight.SemiBold,
-                                color = pillFg
-                            )
+                        val pillBg = when {
+                            isCompleted -> if (isDark) MaterialTheme.colorScheme.secondary else Color(0xFFB4380A)
+                            isToday -> MaterialTheme.colorScheme.primary
+                            isPast -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFEDE8E1)
+                            else -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFF3EFEA)
+                        }
+                        val pillFg = when {
+                            isCompleted || isToday -> Color.White
+                            isPast -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        }
+
+                        Surface(
+                            shape = CircleShape,
+                            color = pillBg,
+                            modifier = Modifier.size(25.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (isToday || isCompleted) FontWeight.Bold else FontWeight.SemiBold,
+                                    color = pillFg
+                                )
+                            }
                         }
                     }
                 }
@@ -901,7 +1027,16 @@ fun HabitItemCard(
     }
 }
 
-// Dialogs with compact essential-first layout + collapsible "Mais detalhes"
+private fun formatHabitPeriodSuffix(time: String): String {
+    val hour = time.split(":").firstOrNull()?.trim()?.toIntOrNull() ?: 8
+    return when (hour) {
+        in 5..11 -> "da manhã"
+        in 12..17 -> "da tarde"
+        else -> "da noite"
+    }
+}
+
+// Dialogs with compact essential-first layout + collapsible "Mais opções"
 @Composable
 fun AddHabitDialog(
     categories: List<Category>,
@@ -926,6 +1061,7 @@ fun AddHabitDialog(
     var title by remember { mutableStateOf("") }
     var category by remember { mutableStateOf(categories.firstOrNull()?.name ?: "Saúde") }
     var selectedEmoji by remember { mutableStateOf("💧") }
+    var reminderEnabled by remember { mutableStateOf(true) }
     var reminderTime by remember { mutableStateOf("08:00") }
     var reminderLeadMinutes by remember { mutableStateOf(10) }
     var frequencyDays by remember { mutableStateOf("ALL") }
@@ -939,6 +1075,17 @@ fun AddHabitDialog(
     var autoJournalMode by remember { mutableStateOf(HabitJournalMode.NONE) }
     var showMoreDetails by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            SoundEffectsManager.stopPreview()
+        }
+    }
+
+    val closeDialog = {
+        SoundEffectsManager.stopPreview()
+        onDismiss()
+    }
+
     fun openTimePicker() {
         val parts = reminderTime.split(":")
         val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
@@ -948,6 +1095,7 @@ fun AddHabitDialog(
             context,
             { _, hourOfDay, minute ->
                 reminderTime = String.format("%02d:%02d", hourOfDay, minute)
+                reminderEnabled = true
             },
             h,
             m,
@@ -957,25 +1105,25 @@ fun AddHabitDialog(
 
     val isDark = isAppDarkTheme()
     val warmBg = if (isDark) Color(0xFF1E1C19) else Color(0xFFFAF7F2)
-    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFAF5EE)
+    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFFFFFF)
     val cardBorder = if (isDark) Color(0xFF38322B) else Color(0xFFEDE3D7)
     val textColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF1A1715)
     val subTextColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF7D7268)
-    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF5D544C)
-    val closeBtnBg = if (isDark) Color(0xFF2E2A24) else Color(0xFFF1EAE0)
+    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF7D7268)
+    val closeBtnBg = if (isDark) Color(0xFF2E2A24) else Color(0xFFEFE8DF)
     val greenContainer = if (isDark) Color(0xFF1B3824) else Color(0xFFE8F7ED)
     val greenBorder = if (isDark) Color(0xFF4ADE80) else Color(0xFF48BB78)
     val greenText = if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
     val orangeCta = MaterialTheme.colorScheme.primary
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 24.dp),
+                .padding(horizontal = 16.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -1009,30 +1157,40 @@ fun AddHabitDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Novo Hábito",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textColor
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Novo Hábito",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textColor
+                            )
+                            Text(
+                                text = "Defina sua rotina de forma simples",
+                                fontSize = 12.sp,
+                                color = subTextColor
+                            )
+                        }
 
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        Surface(
-                            shape = CircleShape,
-                            color = closeBtnBg,
+                        Box(
+                            contentAlignment = Alignment.Center,
                             modifier = Modifier
-                                .size(36.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
-                                .clickable { onDismiss() }
+                                .clickable { closeDialog() }
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Fechar",
-                                    tint = subTextColor,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = closeBtnBg,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Fechar",
+                                        tint = subTextColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1040,8 +1198,18 @@ fun AddHabitDialog(
                     Spacer(modifier = Modifier.height(14.dp))
 
                     // Essential 1: Title
+                    Text(
+                        text = "NOME DO HÁBITO",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        color = labelColor
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = cardBg,
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.fillMaxWidth()
@@ -1053,15 +1221,16 @@ fun AddHabitDialog(
                         ) {
                             if (title.isEmpty()) {
                                 Text(
-                                    text = "Nome do Hábito",
+                                    text = "Ex: Meditação Guiada",
                                     fontSize = 14.5.sp,
-                                    color = subTextColor.copy(alpha = 0.65f)
+                                    color = subTextColor.copy(alpha = 0.6f)
                                 )
                             }
                             BasicTextField(
                                 value = title,
                                 onValueChange = { title = it },
                                 singleLine = true,
+                                cursorBrush = SolidColor(orangeCta),
                                 textStyle = LocalTextStyle.current.copy(
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Medium,
@@ -1105,13 +1274,31 @@ fun AddHabitDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    // Essential 4: Fixed Time
-                    Text(
-                        text = "Horário Fixo:",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = labelColor
-                    )
+                    // Essential 4: Daily Reminder Card matching template
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "LEMBRETE DIÁRIO",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            color = labelColor
+                        )
+                        Text(
+                            text = if (reminderEnabled) "Ativado" else "Desativado",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (reminderEnabled) orangeCta else subTextColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { reminderEnabled = !reminderEnabled }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                                .testTag("habit_reminder_toggle")
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -1127,37 +1314,89 @@ fun AddHabitDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            val freqSummary = when {
-                                frequencyDays.equals("ALL", ignoreCase = true) || frequencyDays.isBlank() -> "todo dia"
-                                frequencyDays.equals("ALTERNATE", ignoreCase = true) -> "dia sim, dia não"
-                                frequencyDays.trim() == "1,7" -> "aos fins de semana"
-                                else -> "nos dias selecionados"
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDark) Color(0xFF3A281B) else Color(0xFFFFEFE3),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (reminderEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                                        contentDescription = null,
+                                        tint = if (reminderEnabled) orangeCta else subTextColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                            Text(
-                                text = "Notificar $freqSummary às: $reminderTime",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textColor
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = "Editar horário",
-                                tint = subTextColor,
-                                modifier = Modifier.size(19.dp)
-                            )
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Horário da notificação",
+                                    fontSize = 11.5.sp,
+                                    color = subTextColor
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (reminderEnabled) reminderTime else "Desativado",
+                                        fontSize = if (reminderEnabled) 17.sp else 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (reminderEnabled) textColor else subTextColor
+                                    )
+                                    if (reminderEnabled) {
+                                        Text(
+                                            text = formatHabitPeriodSuffix(reminderTime),
+                                            fontSize = 11.5.sp,
+                                            color = subTextColor,
+                                            modifier = Modifier.padding(bottom = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDark) Color(0xFF322C25) else Color(0xFFF4EDE4),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { openTimePicker() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = "Alterar horário",
+                                        tint = labelColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Alterar",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                    // Collapsible "Mais detalhes" / "Menos detalhes"
+                    // Collapsible "Mais opções (emoção, categoria, som)"
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { showMoreDetails = !showMoreDetails }
@@ -1172,7 +1411,7 @@ fun AddHabitDialog(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (showMoreDetails) "Menos detalhes" else "Mais detalhes",
+                            text = if (showMoreDetails) "Ocultar opções extras" else "Mais opções (emoção, categoria, som)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = orangeCta
@@ -1286,7 +1525,7 @@ fun AddHabitDialog(
                                 }
                             }
 
-                            if (reminderTime.isNotBlank() || loopAlarm) {
+                            if ((reminderEnabled && reminderTime.isNotBlank()) || loopAlarm) {
                                 com.example.ui.components.AlarmHealthWarningBanner(
                                     requireFullScreenCheck = false
                                 )
@@ -1294,28 +1533,27 @@ fun AddHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.dp, if (isDark) Color(0xFF4A4237) else Color(0xFFDDD2C6)),
+                            shape = RoundedCornerShape(18.dp),
+                            color = closeBtnBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onDismiss() }
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { closeDialog() }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "Cancelar",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = orangeCta
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor
                                 )
                             }
                         }
@@ -1323,6 +1561,7 @@ fun AddHabitDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
+                                    SoundEffectsManager.stopPreview()
                                     val resolvedTarget = when (selectedVariant) {
                                         HabitVariant.NUMERIC -> (targetValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
                                         HabitVariant.TIMED -> (targetValueText.toIntOrNull() ?: 25).coerceAtLeast(1)
@@ -1335,7 +1574,7 @@ fun AddHabitDialog(
                                         title.trim(),
                                         category,
                                         selectedEmoji,
-                                        reminderTime,
+                                        if (reminderEnabled) reminderTime else "",
                                         reminderLeadMinutes,
                                         frequencyDays,
                                         customSoundUri,
@@ -1349,7 +1588,7 @@ fun AddHabitDialog(
                                 }
                             },
                             enabled = title.isNotBlank(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = orangeCta,
                                 contentColor = Color.White,
@@ -1358,9 +1597,11 @@ fun AddHabitDialog(
                             ),
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(48.dp)
+                                .height(50.dp)
                                 .testTag("save_habit_btn")
                         ) {
+                            Icon(Icons.Default.AutoAwesome, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Criar Hábito",
                                 fontSize = 14.sp,
@@ -1379,13 +1620,15 @@ fun EditHabitDialog(
     habit: Habit,
     categories: List<Category>,
     onDismiss: () -> Unit,
-    onConfirm: (Habit) -> Unit
+    onConfirm: (Habit) -> Unit,
+    onDelete: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf(habit.title) }
     var category by remember { mutableStateOf(habit.category) }
     var selectedEmoji by remember { mutableStateOf(habit.iconEmoji) }
-    var reminderTime by remember { mutableStateOf(habit.reminderTime) }
+    var reminderEnabled by remember { mutableStateOf(habit.reminderTime.isNotBlank()) }
+    var reminderTime by remember { mutableStateOf(habit.reminderTime.ifBlank { "08:00" }) }
     var reminderLeadMinutes by remember { mutableStateOf(habit.reminderLeadMinutes) }
     var frequencyDays by remember { mutableStateOf(habit.frequencyDays) }
     var customSoundUri by remember { mutableStateOf(habit.customSoundUri) }
@@ -1398,6 +1641,17 @@ fun EditHabitDialog(
     var autoJournalMode by remember { mutableStateOf(habit.resolvedJournalMode) }
     var showMoreDetails by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            SoundEffectsManager.stopPreview()
+        }
+    }
+
+    val closeDialog = {
+        SoundEffectsManager.stopPreview()
+        onDismiss()
+    }
+
     fun openTimePicker() {
         val parts = reminderTime.split(":")
         val h = parts.getOrNull(0)?.toIntOrNull() ?: 8
@@ -1407,6 +1661,7 @@ fun EditHabitDialog(
             context,
             { _, hourOfDay, minute ->
                 reminderTime = String.format("%02d:%02d", hourOfDay, minute)
+                reminderEnabled = true
             },
             h,
             m,
@@ -1416,25 +1671,25 @@ fun EditHabitDialog(
 
     val isDark = isAppDarkTheme()
     val warmBg = if (isDark) Color(0xFF1E1C19) else Color(0xFFFAF7F2)
-    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFAF5EE)
+    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFFFFFF)
     val cardBorder = if (isDark) Color(0xFF38322B) else Color(0xFFEDE3D7)
     val textColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF1A1715)
     val subTextColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF7D7268)
-    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF5D544C)
-    val closeBtnBg = if (isDark) Color(0xFF2E2A24) else Color(0xFFF1EAE0)
+    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF7D7268)
+    val closeBtnBg = if (isDark) Color(0xFF2E2A24) else Color(0xFFEFE8DF)
     val greenContainer = if (isDark) Color(0xFF1B3824) else Color(0xFFE8F7ED)
     val greenBorder = if (isDark) Color(0xFF4ADE80) else Color(0xFF48BB78)
     val greenText = if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
     val orangeCta = MaterialTheme.colorScheme.primary
 
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = closeDialog,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 18.dp, vertical = 24.dp),
+                .padding(horizontal = 16.dp, vertical = 20.dp),
             contentAlignment = Alignment.Center
         ) {
             Surface(
@@ -1468,38 +1723,77 @@ fun EditHabitDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = "Editar Hábito",
-                            fontSize = 20.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = textColor
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Editar Hábito",
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                color = textColor
+                            )
+                            Text(
+                                text = "Defina sua rotina de forma simples",
+                                fontSize = 12.sp,
+                                color = subTextColor
+                            )
+                        }
 
-                        Spacer(modifier = Modifier.weight(1f))
-
-                        Surface(
-                            shape = CircleShape,
-                            color = closeBtnBg,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(CircleShape)
-                                .clickable { onDismiss() }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
+                        if (onDelete != null) {
+                            IconButton(
+                                onClick = {
+                                    SoundEffectsManager.stopPreview()
+                                    onDelete()
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("edit_habit_delete_btn")
+                            ) {
                                 Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Fechar",
-                                    tint = subTextColor,
-                                    modifier = Modifier.size(18.dp)
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Excluir Hábito",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
                                 )
+                            }
+                        }
+
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .clickable { closeDialog() }
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = closeBtnBg,
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.Close,
+                                        contentDescription = "Fechar",
+                                        tint = subTextColor,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(14.dp))
 
+                    Text(
+                        text = "NOME DO HÁBITO",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        letterSpacing = 0.6.sp,
+                        color = labelColor
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
                     Surface(
-                        shape = RoundedCornerShape(18.dp),
+                        shape = RoundedCornerShape(16.dp),
                         color = cardBg,
                         border = BorderStroke(1.dp, cardBorder),
                         modifier = Modifier.fillMaxWidth()
@@ -1509,10 +1803,18 @@ fun EditHabitDialog(
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
                         ) {
+                            if (title.isEmpty()) {
+                                Text(
+                                    text = "Ex: Meditação Guiada",
+                                    fontSize = 14.5.sp,
+                                    color = subTextColor.copy(alpha = 0.6f)
+                                )
+                            }
                             BasicTextField(
                                 value = title,
                                 onValueChange = { title = it },
                                 singleLine = true,
+                                cursorBrush = SolidColor(orangeCta),
                                 textStyle = LocalTextStyle.current.copy(
                                     fontSize = 14.5.sp,
                                     fontWeight = FontWeight.Medium,
@@ -1552,12 +1854,29 @@ fun EditHabitDialog(
 
                     Spacer(modifier = Modifier.height(14.dp))
 
-                    Text(
-                        text = "Horário Fixo:",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = labelColor
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "LEMBRETE DIÁRIO",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 0.6.sp,
+                            color = labelColor
+                        )
+                        Text(
+                            text = if (reminderEnabled) "Ativado" else "Desativado",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (reminderEnabled) orangeCta else subTextColor,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { reminderEnabled = !reminderEnabled }
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
@@ -1573,36 +1892,88 @@ fun EditHabitDialog(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 14.dp, vertical = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            val freqSummary = when {
-                                frequencyDays.equals("ALL", ignoreCase = true) || frequencyDays.isBlank() -> "todo dia"
-                                frequencyDays.equals("ALTERNATE", ignoreCase = true) -> "dia sim, dia não"
-                                frequencyDays.trim() == "1,7" -> "aos fins de semana"
-                                else -> "nos dias selecionados"
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDark) Color(0xFF3A281B) else Color(0xFFFFEFE3),
+                                modifier = Modifier.size(40.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = if (reminderEnabled) Icons.Default.NotificationsActive else Icons.Default.NotificationsOff,
+                                        contentDescription = null,
+                                        tint = if (reminderEnabled) orangeCta else subTextColor,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
-                            Text(
-                                text = "Notificar $freqSummary às: $reminderTime",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = textColor
-                            )
-                            Icon(
-                                imageVector = Icons.Default.Schedule,
-                                contentDescription = "Editar horário",
-                                tint = subTextColor,
-                                modifier = Modifier.size(19.dp)
-                            )
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Horário da notificação",
+                                    fontSize = 11.5.sp,
+                                    color = subTextColor
+                                )
+                                Row(
+                                    verticalAlignment = Alignment.Bottom,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Text(
+                                        text = if (reminderEnabled) reminderTime else "Desativado",
+                                        fontSize = if (reminderEnabled) 17.sp else 14.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = if (reminderEnabled) textColor else subTextColor
+                                    )
+                                    if (reminderEnabled) {
+                                        Text(
+                                            text = formatHabitPeriodSuffix(reminderTime),
+                                            fontSize = 11.5.sp,
+                                            color = subTextColor,
+                                            modifier = Modifier.padding(bottom = 1.dp)
+                                        )
+                                    }
+                                }
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isDark) Color(0xFF322C25) else Color(0xFFF4EDE4),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable { openTimePicker() }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Schedule,
+                                        contentDescription = "Alterar horário",
+                                        tint = labelColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "Alterar",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = textColor
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(12.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
 
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center,
                         modifier = Modifier
+                            .fillMaxWidth()
                             .heightIn(min = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { showMoreDetails = !showMoreDetails }
@@ -1617,7 +1988,7 @@ fun EditHabitDialog(
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (showMoreDetails) "Menos detalhes" else "Mais detalhes",
+                            text = if (showMoreDetails) "Ocultar opções extras" else "Mais opções (emoção, categoria, som)",
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = orangeCta
@@ -1731,7 +2102,7 @@ fun EditHabitDialog(
                                 }
                             }
 
-                            if (reminderTime.isNotBlank() || loopAlarm) {
+                            if ((reminderEnabled && reminderTime.isNotBlank()) || loopAlarm) {
                                 com.example.ui.components.AlarmHealthWarningBanner(
                                     requireFullScreenCheck = false
                                 )
@@ -1739,28 +2110,27 @@ fun EditHabitDialog(
                         }
                     }
 
-                    Spacer(modifier = Modifier.height(18.dp))
+                    Spacer(modifier = Modifier.height(14.dp))
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.dp, if (isDark) Color(0xFF4A4237) else Color(0xFFDDD2C6)),
+                            shape = RoundedCornerShape(18.dp),
+                            color = closeBtnBg,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onDismiss() }
+                                .height(50.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable { closeDialog() }
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
                                     text = "Cancelar",
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = orangeCta
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = textColor
                                 )
                             }
                         }
@@ -1768,6 +2138,7 @@ fun EditHabitDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
+                                    SoundEffectsManager.stopPreview()
                                     val resolvedTarget = when (selectedVariant) {
                                         HabitVariant.NUMERIC -> (targetValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
                                         HabitVariant.TIMED -> (targetValueText.toIntOrNull() ?: 25).coerceAtLeast(1)
@@ -1781,7 +2152,7 @@ fun EditHabitDialog(
                                             title = title.trim(),
                                             category = category,
                                             iconEmoji = selectedEmoji,
-                                            reminderTime = reminderTime,
+                                            reminderTime = if (reminderEnabled) reminderTime else "",
                                             reminderLeadMinutes = reminderLeadMinutes,
                                             frequencyDays = frequencyDays,
                                             customSoundUri = customSoundUri,
@@ -1796,15 +2167,17 @@ fun EditHabitDialog(
                                 }
                             },
                             enabled = title.isNotBlank(),
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(18.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = orangeCta,
                                 contentColor = Color.White
                             ),
                             modifier = Modifier
                                 .weight(1.25f)
-                                .height(48.dp)
+                                .height(50.dp)
                         ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = "Salvar Alterações",
                                 fontSize = 14.sp,
@@ -1824,14 +2197,14 @@ private fun HabitFrequencySelector(
     onFrequencyChanged: (String) -> Unit
 ) {
     val isDark = isAppDarkTheme()
-    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFAF5EE)
+    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFFFFFF)
     val cardBorder = if (isDark) Color(0xFF38322B) else Color(0xFFEDE3D7)
     val textColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF1A1715)
-    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF5D544C)
+    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF7D7268)
     val subTextColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF7D7268)
-    val activeBg = if (isDark) Color(0xFF1B3824) else Color(0xFFE8F7ED)
-    val activeBorder = if (isDark) Color(0xFF4ADE80) else Color(0xFF48BB78)
-    val activeText = if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
+    val activeBg = if (isDark) Color(0xFF183322) else Color(0xFFEBF9F0)
+    val activeBorder = if (isDark) Color(0xFF34D399) else Color(0xFF10B981)
+    val activeText = if (isDark) Color(0xFF34D399) else Color(0xFF111827)
 
     var mode by remember(frequencyDays) {
         val clean = frequencyDays.trim()
@@ -1845,13 +2218,13 @@ private fun HabitFrequencySelector(
         )
     }
     val daysOfWeek = listOf(
-        1 to "Dom",
-        2 to "Seg",
-        3 to "Ter",
-        4 to "Qua",
-        5 to "Qui",
-        6 to "Sex",
-        7 to "Sáb"
+        1 to "D",
+        2 to "S",
+        3 to "T",
+        4 to "Q",
+        5 to "Q",
+        6 to "S",
+        7 to "S"
     )
     val selectedDays = remember(frequencyDays, mode) {
         if (mode == "CUSTOM") {
@@ -1864,9 +2237,10 @@ private fun HabitFrequencySelector(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = "Frequência:",
-            fontSize = 12.sp,
+            text = "FREQUÊNCIA",
+            fontSize = 11.sp,
             fontWeight = FontWeight.Bold,
+            letterSpacing = 0.6.sp,
             color = labelColor
         )
 
@@ -1874,7 +2248,7 @@ private fun HabitFrequencySelector(
             "ALL" to "Todo dia",
             "ALTERNATE" to "Dia sim, dia não",
             "WEEKENDS" to "Fins de semana",
-            "CUSTOM" to "Selecionar dias"
+            "CUSTOM" to "Personalizado"
         )
 
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1910,15 +2284,24 @@ private fun HabitFrequencySelector(
                                     }
                                 }
                         ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
+                            Row(
+                                horizontalArrangement = Arrangement.Center,
+                                verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp)
                             ) {
+                                if (isSelected) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(6.dp)
+                                            .background(activeBorder, CircleShape)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                }
                                 Text(
                                     text = title,
                                     fontSize = 12.sp,
                                     fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                    color = if (isSelected) activeText else textColor,
+                                    color = if (isSelected) activeText else subTextColor,
                                     maxLines = 1
                                 )
                             }
@@ -1936,7 +2319,8 @@ private fun HabitFrequencySelector(
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 daysOfWeek.forEach { (dayInt, dayLabel) ->
                     val isDaySelected = selectedDays.contains(dayInt)
@@ -1955,8 +2339,8 @@ private fun HabitFrequencySelector(
                         border = BorderStroke(1.dp, if (isDaySelected) MaterialTheme.colorScheme.primary else cardBorder),
                         contentColor = if (isDaySelected) MaterialTheme.colorScheme.onPrimary else textColor,
                         modifier = Modifier
-                            .weight(1f)
-                            .height(38.dp)
+                            .size(38.dp)
+                            .aspectRatio(1f)
                             .testTag("habit_weekday_$dayInt")
                     ) {
                         Box(
@@ -1965,8 +2349,8 @@ private fun HabitFrequencySelector(
                         ) {
                             Text(
                                 text = dayLabel,
-                                fontSize = 11.sp,
-                                fontWeight = if (isDaySelected) FontWeight.Bold else FontWeight.Medium
+                                fontSize = 12.sp,
+                                fontWeight = if (isDaySelected) FontWeight.Bold else FontWeight.SemiBold
                             )
                         }
                     }
@@ -1976,26 +2360,27 @@ private fun HabitFrequencySelector(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HabitEmojiSection(
     selectedEmoji: String,
     onSelectEmoji: (String) -> Unit
 ) {
     val isDark = isAppDarkTheme()
-    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFAF5EE)
+    val cardBg = if (isDark) Color(0xFF26231E) else Color(0xFFFFFFFF)
     val cardBorder = if (isDark) Color(0xFF38322B) else Color(0xFFEDE3D7)
     val textColor = if (isDark) Color(0xFFF8FAFC) else Color(0xFF1A1715)
     val subTextColor = if (isDark) Color(0xFF94A3B8) else Color(0xFF7D7268)
-    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF5D544C)
-    val orangeCta = Color(0xFFFF6A00)
+    val labelColor = if (isDark) Color(0xFFCBD5E1) else Color(0xFF7D7268)
+    val orangeCta = MaterialTheme.colorScheme.primary
 
     val suggestedEmojis = listOf(
-        "💧", "🏃", "📖", "🧘", "🍏", "💪", "🎯", "✍️"
+        "💧", "🏃", "📖", "🧘", "🍏", "💪", "🎯", "✍️", "☀️", "🧠", "🎨", "🛌"
     )
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text(
-            text = "Escolha ou digite qualquer Emoji (campo livre):",
+            text = "Emoji do Hábito (toque no quadrado para digitar ou escolha):",
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold,
             color = labelColor
@@ -2003,14 +2388,14 @@ private fun HabitEmojiSection(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            verticalAlignment = Alignment.Top,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = if (isDark) Color(0xFF352B20) else Color(0xFFFDECE2),
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier.size(70.dp)
+                border = BorderStroke(1.5.dp, orangeCta.copy(alpha = 0.55f)),
+                modifier = Modifier.size(64.dp)
             ) {
                 Box(
                     contentAlignment = Alignment.Center,
@@ -2018,34 +2403,13 @@ private fun HabitEmojiSection(
                         .fillMaxSize()
                         .padding(4.dp)
                 ) {
-                    Text(
-                        text = selectedEmoji.ifBlank { "💧" },
-                        fontSize = 32.sp,
-                        lineHeight = 38.sp
-                    )
-                }
-            }
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = cardBg,
-                border = BorderStroke(1.dp, cardBorder),
-                modifier = Modifier
-                    .weight(1f)
-                    .height(70.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 14.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Text(
-                        text = "Emoji do Hábito (1 emoji)",
-                        fontSize = 11.sp,
-                        color = subTextColor
-                    )
-                    Spacer(modifier = Modifier.height(3.dp))
+                    if (selectedEmoji.isBlank()) {
+                        Text(
+                            text = "💧",
+                            fontSize = 28.sp,
+                            color = subTextColor.copy(alpha = 0.45f)
+                        )
+                    }
                     BasicTextField(
                         value = selectedEmoji,
                         onValueChange = { input ->
@@ -2056,43 +2420,46 @@ private fun HabitEmojiSection(
                             }
                         },
                         singleLine = true,
+                        cursorBrush = SolidColor(orangeCta),
                         textStyle = LocalTextStyle.current.copy(
-                            fontSize = 20.sp,
-                            lineHeight = 28.sp,
-                            fontWeight = FontWeight.Medium,
+                            fontSize = 28.sp,
+                            lineHeight = 32.sp,
+                            textAlign = TextAlign.Center,
                             color = textColor
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("habit_emoji_input")
                     )
                 }
             }
-        }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            suggestedEmojis.forEach { emoji ->
-                val isSelected = selectedEmoji == emoji
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = if (isSelected) {
-                        if (isDark) Color(0xFF3D2314) else Color(0xFFFFF1E6)
-                    } else {
-                        cardBg
-                    },
-                    border = BorderStroke(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) orangeCta else cardBorder
-                    ),
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onSelectEmoji(emoji) }
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(text = emoji, fontSize = 17.sp)
+            FlowRow(
+                modifier = Modifier.weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                suggestedEmojis.forEach { emoji ->
+                    val isSelected = selectedEmoji == emoji
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isSelected) {
+                            if (isDark) Color(0xFF3D2314) else Color(0xFFFFF1E6)
+                        } else {
+                            cardBg
+                        },
+                        border = BorderStroke(
+                            width = if (isSelected) 2.dp else 1.dp,
+                            color = if (isSelected) orangeCta else cardBorder
+                        ),
+                        modifier = Modifier
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable { onSelectEmoji(emoji) }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(text = emoji, fontSize = 16.sp)
+                        }
                     }
                 }
             }

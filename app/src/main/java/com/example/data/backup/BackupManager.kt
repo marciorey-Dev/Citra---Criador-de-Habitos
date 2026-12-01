@@ -317,6 +317,8 @@ object BackupManager {
             val obj = JSONObject().apply {
                 put("id", fb.id)
                 put("categoryId", fb.categoryId)
+                put("name", fb.name)
+                put("walletName", fb.walletName)
                 put("limitMinor", fb.limitMinor)
                 put("currencyCode", fb.currencyCode)
                 put("alert80SentMonth", fb.alert80SentMonth)
@@ -716,6 +718,8 @@ object BackupManager {
                     FinanceBudget(
                         id = obj.optString("id", java.util.UUID.randomUUID().toString()),
                         categoryId = obj.optString("categoryId", ""),
+                        name = obj.optString("name", ""),
+                        walletName = obj.optString("walletName", ""),
                         limitMinor = obj.optLong("limitMinor", 0L),
                         currencyCode = obj.optString("currencyCode", "AOA"),
                         alert80SentMonth = obj.optString("alert80SentMonth", ""),
@@ -1023,6 +1027,8 @@ object BackupManager {
             budgetsArr.put(JSONObject().apply {
                 put("id", b.id)
                 put("categoryId", b.categoryId)
+                put("name", b.name)
+                put("walletName", b.walletName)
                 put("limitMinor", b.limitMinor)
                 put("currencyCode", b.currencyCode)
                 put("alert80SentMonth", b.alert80SentMonth)
@@ -1212,6 +1218,8 @@ object BackupManager {
                     FinanceBudget(
                         id = o.getString("id"),
                         categoryId = o.getString("categoryId"),
+                        name = o.optString("name", ""),
+                        walletName = o.optString("walletName", ""),
                         limitMinor = o.getLong("limitMinor"),
                         currencyCode = o.optString("currencyCode", "AOA"),
                         alert80SentMonth = o.optString("alert80SentMonth", ""),

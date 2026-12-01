@@ -1030,8 +1030,17 @@ fun QuickAddTaskDialog(
         dialogVisible = true
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            SoundEffectsManager.stopPreview()
+        }
+    }
+
     Dialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = {
+            SoundEffectsManager.stopPreview()
+            onDismiss()
+        },
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
         Box(
@@ -1589,6 +1598,7 @@ fun QuickAddTaskDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
+                                    SoundEffectsManager.stopPreview()
                                     onConfirmWithSync(
                                         title.trim(),
                                         category,
@@ -1648,6 +1658,12 @@ fun EditTaskDialog(
     var loopAlarm by remember { mutableStateOf(task.loopAlarm) }
     var isDisruptive by remember { mutableStateOf(task.isDisruptive) }
     var syncToCalendar by remember { mutableStateOf(task.syncToCalendar) }
+
+    DisposableEffect(Unit) {
+        onDispose {
+            SoundEffectsManager.stopPreview()
+        }
+    }
 
     fun openDateTimePicker() {
         val currentCal = Calendar.getInstance()
@@ -2145,6 +2161,7 @@ fun EditTaskDialog(
                         Button(
                             onClick = {
                                 if (title.isNotBlank()) {
+                                    SoundEffectsManager.stopPreview()
                                     onConfirm(
                                         task.copy(
                                             title = title.trim(),
