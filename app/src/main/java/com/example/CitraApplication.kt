@@ -16,6 +16,9 @@ import okhttp3.Request
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import okio.Timeout
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import java.io.IOException
 
 /**
@@ -27,10 +30,12 @@ class CitraApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
-        try {
-            com.example.notifications.NotificationHelper.initNotificationChannels(this)
-            com.example.notifications.AlarmWatchdogWorker.schedulePeriodicWatchdog(this)
-        } catch (_: Exception) {}
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                com.example.notifications.NotificationHelper.initNotificationChannels(this@CitraApplication)
+                com.example.notifications.AlarmWatchdogWorker.schedulePeriodicWatchdog(this@CitraApplication)
+            } catch (_: Exception) {}
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

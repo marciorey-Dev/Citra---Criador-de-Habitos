@@ -417,8 +417,11 @@ object NotificationHelper {
         val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         notificationManager.notify(id, notification)
 
-        // Active audio playback via SoundEffectsManager (respects silent/vibrate unless overrideSilent is true)
-        if (shouldPlaySound) {
+        // Play via local MediaPlayer only when looping (or when app is visibly foregrounded),
+        // because for standard background notifications Android's NotificationChannel plays the sound
+        // reliably inside system_server without getting cut off when the receiver finishes.
+        val shouldPlayInProcess = loopAlarm || AppForegroundTracker.isAppVisibleAndUnlocked(context)
+        if (shouldPlaySound && shouldPlayInProcess) {
             SoundEffectsManager.playAlarmAudio(context, effectiveSound, loop = loopAlarm, overrideSilent = overrideSilent)
         }
 
@@ -674,6 +677,7 @@ object NotificationHelper {
         pendingIntent: PendingIntent,
         openTimerTab: Boolean = false
     ) {
+        val safeTriggerTime = maxOf(triggerTime, System.currentTimeMillis() + 500L)
         try {
             val showIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -684,30 +688,34 @@ object NotificationHelper {
             }
             val showPendingIntent = PendingIntent.getActivity(
                 context,
-                ((triggerTime % 100000).toInt().let { if (it == 0) 1 else it }),
+                ((safeTriggerTime % 100000).toInt().let { if (it == 0) 1 else it }),
                 showIntent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            val clockInfo = AlarmManager.AlarmClockInfo(triggerTime, showPendingIntent)
+            val clockInfo = AlarmManager.AlarmClockInfo(safeTriggerTime, showPendingIntent)
             alarmManager.setAlarmClock(clockInfo, pendingIntent)
         } catch (_: SecurityException) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+                    alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTriggerTime, pendingIntent)
                 } else {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+                    alarmManager.set(AlarmManager.RTC_WAKEUP, safeTriggerTime, pendingIntent)
                 }
             } catch (_: Exception) {}
         } catch (_: Exception) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+                    alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTriggerTime, pendingIntent)
                 } else {
-                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+                    alarmManager.setExact(AlarmManager.RTC_WAKEUP, safeTriggerTime, pendingIntent)
                 }
             } catch (_: Exception) {
                 try {
-                    alarmManager.set(AlarmManager.RTC_WAKEUP, triggerTime, pendingIntent)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        alarmManager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTriggerTime, pendingIntent)
+                    } else {
+                        alarmManager.set(AlarmManager.RTC_WAKEUP, safeTriggerTime, pendingIntent)
+                    }
                 } catch (_: Exception) {}
             }
         }

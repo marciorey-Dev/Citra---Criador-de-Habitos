@@ -443,6 +443,33 @@ class AlarmRingService : Service() {
         stopSelf()
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        // Re-post the notification if the task was swiped away while an alarm is still active
+        if (ActiveAlarmManager.activeAlarm.value != null) {
+            try {
+                NotificationHelper.showInstantNotification(
+                    context = applicationContext,
+                    id = currentNotificationId,
+                    channelId = when (currentType) {
+                        NotificationHelper.TYPE_HABIT, NotificationHelper.TYPE_HABIT_MISSED -> NotificationHelper.CHANNEL_HABITS
+                        NotificationHelper.TYPE_POMODORO -> NotificationHelper.CHANNEL_ALERTS
+                        else -> NotificationHelper.CHANNEL_TASKS
+                    },
+                    title = currentTitle,
+                    message = "Alarme pendente no Citra",
+                    customSoundUriString = currentSoundUri,
+                    vibratePhone = true,
+                    loopAlarm = false,
+                    taskId = currentTaskId,
+                    habitId = currentHabitId,
+                    useFullScreen = currentType != NotificationHelper.TYPE_HABIT &&
+                        currentType != NotificationHelper.TYPE_HABIT_MISSED
+                )
+            } catch (_: Exception) {}
+        }
+    }
+
     override fun onDestroy() {
         autoSilenceJob?.cancel()
         SoundEffectsManager.stopAlarmAudio()
@@ -497,7 +524,31 @@ class AlarmRingService : Service() {
                 } else {
                     appCtx.startService(intent)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {
+                // Guaranteed fallback if Android 12+ blocks background FGS start (ForegroundServiceStartNotAllowedException)
+                try {
+                    val channelId = when (type) {
+                        NotificationHelper.TYPE_HABIT, NotificationHelper.TYPE_HABIT_MISSED -> NotificationHelper.CHANNEL_HABITS
+                        NotificationHelper.TYPE_POMODORO, NotificationHelper.TYPE_ACHIEVEMENT -> NotificationHelper.CHANNEL_ALERTS
+                        else -> NotificationHelper.CHANNEL_TASKS
+                    }
+                    NotificationHelper.showInstantNotification(
+                        context = appCtx,
+                        id = notificationId,
+                        channelId = channelId,
+                        title = title,
+                        message = message,
+                        customSoundUriString = soundUri,
+                        vibratePhone = vibrate,
+                        loopAlarm = loopAudio,
+                        taskId = taskId,
+                        habitId = habitId,
+                        useFullScreen = useFullScreen &&
+                            type != NotificationHelper.TYPE_HABIT &&
+                            type != NotificationHelper.TYPE_HABIT_MISSED
+                    )
+                } catch (_: Exception) {}
+            }
         }
 
         fun stopAlarm(context: Context) {

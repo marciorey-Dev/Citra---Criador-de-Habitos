@@ -13,6 +13,8 @@ import com.example.data.model.getEffectiveDueTimestamp
 import com.example.data.model.isScheduledForDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -24,19 +26,24 @@ import java.util.Locale
 /**
  * Multi-Slot Calendar & Clock Alarm Scheduler.
  *
- * Uses three strictly independent `AlarmManager.setAlarmClock` slots so that
- * Tasks, Timer, and Habits NEVER evict or cancel each other:
- *  - [REQUEST_CODE_NEXT_TASK] (90001): Soonest Task reminder (unlimited lookahead) or Task snooze
- *  - [NotificationHelper.REQUEST_CODE_TIMER_END] (90002): Active Focus/Break timer end
- *  - [REQUEST_CODE_NEXT_HABIT] (90003): Soonest Habit reminder (366-day scan) / Missed check / Habit snooze
+ * Pre-arms up to [MAX_PRE_ARMED_SLOTS] independent `AlarmManager.setAlarmClock` slots
+ * for BOTH Tasks and Habits (in addition to [NotificationHelper.REQUEST_CODE_TIMER_END] = 90002),
+ * eliminating single-slot chain fragility so upcoming alarms remain armed directly inside
+ * the OS AlarmManager even if the process is removed from Recents or idle for days.
  *
- * Both Task and Habit slots are mirrored to [DirectBootAlarmStore] (Device Encrypted storage)
- * so [BootReceiver] restores them immediately on LOCKED_BOOT_COMPLETED before PIN unlock.
+ * Slot request codes:
+ *  - Task Slot 0: [REQUEST_CODE_NEXT_TASK] (90001); Slots 1..7: 90101..90107
+ *  - Timer End: [NotificationHelper.REQUEST_CODE_TIMER_END] (90002)
+ *  - Habit Slot 0: [REQUEST_CODE_NEXT_HABIT] (90003); Slots 1..7: 90201..90207
  */
 object NextAlarmScheduler {
-    const val REQUEST_CODE_NEXT_REMINDER = 90001 // Legacy alias for Task slot
+    const val REQUEST_CODE_NEXT_REMINDER = 90001 // Legacy alias for Task slot 0
     const val REQUEST_CODE_NEXT_TASK = 90001
     const val REQUEST_CODE_NEXT_HABIT = 90003
+
+    const val MAX_PRE_ARMED_SLOTS = 8
+    private const val REQUEST_CODE_TASK_EXTRA_BASE = 90100
+    private const val REQUEST_CODE_HABIT_EXTRA_BASE = 90200
 
     const val ACTION_TRIGGER_SCHEDULED_REMINDER = "com.example.citra.TRIGGER_SCHEDULED_REMINDER"
     const val ACTION_TRIGGER_SCHEDULED_TASK = "com.example.citra.TRIGGER_SCHEDULED_TASK"
@@ -52,6 +59,9 @@ object NextAlarmScheduler {
     const val TYPE_HABIT_SNOOZE = "habit_snooze"
 
     private val schedulerMutex = Mutex()
+    private val asyncScope = CoroutineScope(Dispatchers.IO)
+    @Volatile
+    private var pendingDebounceJob: Job? = null
 
     data class ScheduledReminderCandidate(
         val triggerTime: Long,
@@ -64,9 +74,17 @@ object NextAlarmScheduler {
         val isDisruptive: Boolean = false
     )
 
+    fun taskRequestCodeForSlot(slotIndex: Int): Int =
+        if (slotIndex == 0) REQUEST_CODE_NEXT_TASK else REQUEST_CODE_TASK_EXTRA_BASE + slotIndex
+
+    fun habitRequestCodeForSlot(slotIndex: Int): Int =
+        if (slotIndex == 0) REQUEST_CODE_NEXT_HABIT else REQUEST_CODE_HABIT_EXTRA_BASE + slotIndex
+
     fun scheduleNextAlarm(context: Context) {
         val appCtx = context.applicationContext ?: context
-        CoroutineScope(Dispatchers.IO).launch {
+        pendingDebounceJob?.cancel()
+        pendingDebounceJob = asyncScope.launch {
+            delay(80L)
             scheduleNextAlarmSync(appCtx)
         }
     }
@@ -92,22 +110,24 @@ object NextAlarmScheduler {
                 val defaultTaskSound = if (settings.taskSoundUri.isNotBlank()) settings.taskSoundUri else settings.taskSound
                 val defaultHabitSound = if (settings.habitSoundUri.isNotBlank()) settings.habitSoundUri else settings.habitSound
 
-                val nextTask = findNextTaskCandidate(
+                val nextTasks = findUpcomingTaskCandidates(
                     tasks = tasks,
                     snoozes = snoozes,
                     defaultTaskSound = defaultTaskSound,
-                    nowMs = nowMs
+                    nowMs = nowMs,
+                    limit = MAX_PRE_ARMED_SLOTS
                 )
-                val nextHabit = findNextHabitCandidate(
+                val nextHabits = findUpcomingHabitCandidates(
                     habits = habits,
                     snoozes = snoozes,
                     defaultHabitSound = defaultHabitSound,
                     notifyMissedHabits = settings.notifyMissedHabits,
-                    nowMs = nowMs
+                    nowMs = nowMs,
+                    limit = MAX_PRE_ARMED_SLOTS
                 )
 
-                applyTaskSlot(appCtx, alarmManager, nextTask)
-                applyHabitSlot(appCtx, alarmManager, nextHabit)
+                applyTaskSlots(appCtx, alarmManager, nextTasks)
+                applyHabitSlots(appCtx, alarmManager, nextHabits)
             } catch (_: Exception) {}
         }
     }
@@ -117,7 +137,21 @@ object NextAlarmScheduler {
         snoozes: List<PendingSnoozeEntry>,
         defaultTaskSound: String,
         nowMs: Long = System.currentTimeMillis()
-    ): ScheduledReminderCandidate? {
+    ): ScheduledReminderCandidate? = findUpcomingTaskCandidates(
+        tasks = tasks,
+        snoozes = snoozes,
+        defaultTaskSound = defaultTaskSound,
+        nowMs = nowMs,
+        limit = 1
+    ).firstOrNull()
+
+    fun findUpcomingTaskCandidates(
+        tasks: List<Task>,
+        snoozes: List<PendingSnoozeEntry>,
+        defaultTaskSound: String,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = MAX_PRE_ARMED_SLOTS
+    ): List<ScheduledReminderCandidate> {
         val candidates = mutableListOf<ScheduledReminderCandidate>()
         val minThreshold = nowMs + 1000L
 
@@ -193,7 +227,10 @@ object NextAlarmScheduler {
                 )
             }
 
-        return candidates.minByOrNull { it.triggerTime }
+        return candidates
+            .sortedBy { it.triggerTime }
+            .distinctBy { Triple(it.type, it.entityId, it.triggerTime) }
+            .take(limit.coerceAtLeast(1))
     }
 
     fun findNextHabitCandidate(
@@ -202,7 +239,23 @@ object NextAlarmScheduler {
         defaultHabitSound: String,
         notifyMissedHabits: Boolean,
         nowMs: Long = System.currentTimeMillis()
-    ): ScheduledReminderCandidate? {
+    ): ScheduledReminderCandidate? = findUpcomingHabitCandidates(
+        habits = habits,
+        snoozes = snoozes,
+        defaultHabitSound = defaultHabitSound,
+        notifyMissedHabits = notifyMissedHabits,
+        nowMs = nowMs,
+        limit = 1
+    ).firstOrNull()
+
+    fun findUpcomingHabitCandidates(
+        habits: List<Habit>,
+        snoozes: List<PendingSnoozeEntry>,
+        defaultHabitSound: String,
+        notifyMissedHabits: Boolean,
+        nowMs: Long = System.currentTimeMillis(),
+        limit: Int = MAX_PRE_ARMED_SLOTS
+    ): List<ScheduledReminderCandidate> {
         val candidates = mutableListOf<ScheduledReminderCandidate>()
         val minThreshold = nowMs + 1000L
         val dayFormat = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
@@ -223,7 +276,8 @@ object NextAlarmScheduler {
                 set(Calendar.MILLISECOND, 0)
             }
 
-            // Full 366-day annual lookahead for any scheduled uncompleted occurrence
+            var scheduledDaysCollected = 0
+            // Scan up to 366 days, collecting up to 2 upcoming occurrences per habit so multi-slot has redundancy
             for (dayOffset in 0..366) {
                 val checkCal = (calToday.clone() as Calendar).apply {
                     add(Calendar.DAY_OF_YEAR, dayOffset)
@@ -233,7 +287,7 @@ object NextAlarmScheduler {
                 if (alreadyDone) continue
                 if (!habit.isScheduledForDate(dateStr, checkCal)) continue
 
-                var foundFutureForHabit = false
+                var foundFutureForDay = false
 
                 // 1. Advance reminder
                 if (habit.reminderLeadMinutes > 0) {
@@ -250,7 +304,7 @@ object NextAlarmScheduler {
                                 loopAlarm = false
                             )
                         )
-                        foundFutureForHabit = true
+                        foundFutureForDay = true
                     }
                 }
 
@@ -267,7 +321,7 @@ object NextAlarmScheduler {
                             loopAlarm = habit.loopAlarm
                         )
                     )
-                    foundFutureForHabit = true
+                    foundFutureForDay = true
                 }
 
                 // 3. Missed-habit reminder (+5 min after deadline if enabled)
@@ -285,11 +339,14 @@ object NextAlarmScheduler {
                                 loopAlarm = false
                             )
                         )
-                        foundFutureForHabit = true
+                        foundFutureForDay = true
                     }
                 }
 
-                if (foundFutureForHabit) break
+                if (foundFutureForDay) {
+                    scheduledDaysCollected++
+                    if (scheduledDaysCollected >= 2) break
+                }
             }
         }
 
@@ -311,75 +368,92 @@ object NextAlarmScheduler {
             )
         }
 
-        return candidates.minByOrNull { it.triggerTime }
+        return candidates
+            .sortedBy { it.triggerTime }
+            .distinctBy { Triple(it.type, it.entityId, it.triggerTime) }
+            .take(limit.coerceAtLeast(1))
     }
 
-    private fun applyTaskSlot(
+    private fun applyTaskSlots(
         context: Context,
         alarmManager: AlarmManager,
-        candidate: ScheduledReminderCandidate?
+        candidates: List<ScheduledReminderCandidate>
     ) {
-        if (candidate == null) {
-            DirectBootAlarmStore.saveTaskSlot(context, null)
-            cancelSlot(context, alarmManager, REQUEST_CODE_NEXT_TASK, ACTION_TRIGGER_SCHEDULED_TASK)
-            return
+        val records = candidates.mapIndexed { idx, candidate ->
+            DirectBootSlotRecord(
+                slotKey = "task_$idx",
+                triggerTime = candidate.triggerTime,
+                type = candidate.type,
+                entityId = candidate.entityId,
+                title = candidate.title,
+                message = candidate.message,
+                soundUri = candidate.soundUri,
+                loopAlarm = candidate.loopAlarm,
+                isDisruptive = candidate.isDisruptive
+            )
         }
+        DirectBootAlarmStore.saveTaskSlots(context, records)
 
-        val slotData = DirectBootSlotRecord(
-            slotKey = "task",
-            triggerTime = candidate.triggerTime,
-            type = candidate.type,
-            entityId = candidate.entityId,
-            title = candidate.title,
-            message = candidate.message,
-            soundUri = candidate.soundUri,
-            loopAlarm = candidate.loopAlarm,
-            isDisruptive = candidate.isDisruptive
-        )
-        DirectBootAlarmStore.saveTaskSlot(context, slotData)
-
-        val pending = buildSlotPendingIntent(
-            context = context,
-            requestCode = REQUEST_CODE_NEXT_TASK,
-            action = ACTION_TRIGGER_SCHEDULED_TASK,
-            slot = slotData,
-            isHabitSlot = false
-        )
-        NotificationHelper.tryScheduleExact(context, alarmManager, candidate.triggerTime, pending)
+        for (slotIndex in 0 until MAX_PRE_ARMED_SLOTS) {
+            val reqCode = taskRequestCodeForSlot(slotIndex)
+            val record = records.getOrNull(slotIndex)
+            if (record != null) {
+                val pending = buildSlotPendingIntent(
+                    context = context,
+                    requestCode = reqCode,
+                    action = "${ACTION_TRIGGER_SCHEDULED_TASK}_$slotIndex",
+                    slot = record,
+                    isHabitSlot = false
+                )
+                NotificationHelper.tryScheduleExact(context, alarmManager, record.triggerTime, pending)
+            } else {
+                cancelSlot(context, alarmManager, reqCode, "${ACTION_TRIGGER_SCHEDULED_TASK}_$slotIndex")
+                if (slotIndex == 0) {
+                    cancelSlot(context, alarmManager, reqCode, ACTION_TRIGGER_SCHEDULED_TASK)
+                }
+            }
+        }
     }
 
-    private fun applyHabitSlot(
+    private fun applyHabitSlots(
         context: Context,
         alarmManager: AlarmManager,
-        candidate: ScheduledReminderCandidate?
+        candidates: List<ScheduledReminderCandidate>
     ) {
-        if (candidate == null) {
-            DirectBootAlarmStore.saveHabitSlot(context, null)
-            cancelSlot(context, alarmManager, REQUEST_CODE_NEXT_HABIT, ACTION_TRIGGER_SCHEDULED_HABIT)
-            return
+        val records = candidates.mapIndexed { idx, candidate ->
+            DirectBootSlotRecord(
+                slotKey = "habit_$idx",
+                triggerTime = candidate.triggerTime,
+                type = candidate.type,
+                entityId = candidate.entityId,
+                title = candidate.title,
+                message = candidate.message,
+                soundUri = candidate.soundUri,
+                loopAlarm = candidate.loopAlarm,
+                isDisruptive = false
+            )
         }
+        DirectBootAlarmStore.saveHabitSlots(context, records)
 
-        val slotData = DirectBootSlotRecord(
-            slotKey = "habit",
-            triggerTime = candidate.triggerTime,
-            type = candidate.type,
-            entityId = candidate.entityId,
-            title = candidate.title,
-            message = candidate.message,
-            soundUri = candidate.soundUri,
-            loopAlarm = candidate.loopAlarm,
-            isDisruptive = false
-        )
-        DirectBootAlarmStore.saveHabitSlot(context, slotData)
-
-        val pending = buildSlotPendingIntent(
-            context = context,
-            requestCode = REQUEST_CODE_NEXT_HABIT,
-            action = ACTION_TRIGGER_SCHEDULED_HABIT,
-            slot = slotData,
-            isHabitSlot = true
-        )
-        NotificationHelper.tryScheduleExact(context, alarmManager, candidate.triggerTime, pending)
+        for (slotIndex in 0 until MAX_PRE_ARMED_SLOTS) {
+            val reqCode = habitRequestCodeForSlot(slotIndex)
+            val record = records.getOrNull(slotIndex)
+            if (record != null) {
+                val pending = buildSlotPendingIntent(
+                    context = context,
+                    requestCode = reqCode,
+                    action = "${ACTION_TRIGGER_SCHEDULED_HABIT}_$slotIndex",
+                    slot = record,
+                    isHabitSlot = true
+                )
+                NotificationHelper.tryScheduleExact(context, alarmManager, record.triggerTime, pending)
+            } else {
+                cancelSlot(context, alarmManager, reqCode, "${ACTION_TRIGGER_SCHEDULED_HABIT}_$slotIndex")
+                if (slotIndex == 0) {
+                    cancelSlot(context, alarmManager, reqCode, ACTION_TRIGGER_SCHEDULED_HABIT)
+                }
+            }
+        }
     }
 
     /**
@@ -391,12 +465,12 @@ object NextAlarmScheduler {
         val alarmManager = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
         val now = System.currentTimeMillis()
 
-        DirectBootAlarmStore.loadTaskSlot(appCtx)?.let { taskSlot ->
-            if (taskSlot.triggerTime > now) {
+        DirectBootAlarmStore.loadTaskSlots(appCtx).forEachIndexed { idx, taskSlot ->
+            if (idx < MAX_PRE_ARMED_SLOTS && taskSlot.triggerTime > now) {
                 val p = buildSlotPendingIntent(
                     context = appCtx,
-                    requestCode = REQUEST_CODE_NEXT_TASK,
-                    action = ACTION_TRIGGER_SCHEDULED_TASK,
+                    requestCode = taskRequestCodeForSlot(idx),
+                    action = "${ACTION_TRIGGER_SCHEDULED_TASK}_$idx",
                     slot = taskSlot,
                     isHabitSlot = false
                 )
@@ -404,12 +478,12 @@ object NextAlarmScheduler {
             }
         }
 
-        DirectBootAlarmStore.loadHabitSlot(appCtx)?.let { habitSlot ->
-            if (habitSlot.triggerTime > now) {
+        DirectBootAlarmStore.loadHabitSlots(appCtx).forEachIndexed { idx, habitSlot ->
+            if (idx < MAX_PRE_ARMED_SLOTS && habitSlot.triggerTime > now) {
                 val p = buildSlotPendingIntent(
                     context = appCtx,
-                    requestCode = REQUEST_CODE_NEXT_HABIT,
-                    action = ACTION_TRIGGER_SCHEDULED_HABIT,
+                    requestCode = habitRequestCodeForSlot(idx),
+                    action = "${ACTION_TRIGGER_SCHEDULED_HABIT}_$idx",
                     slot = habitSlot,
                     isHabitSlot = true
                 )

@@ -86,10 +86,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Local Offline Profile & First-Launch Onboarding States
     val hasCompletedOnboarding: StateFlow<Boolean> = preferencesManager.hasCompletedOnboarding
+    val hasCompletedInitialPermissionsSetup: StateFlow<Boolean> = preferencesManager.hasCompletedInitialPermissionsSetup
     val localDisplayName: StateFlow<String> = preferencesManager.userDisplayName
     val localPhotoPath: StateFlow<String?> = preferencesManager.userPhotoPath
     val defaultTaskAlertMode: StateFlow<String> = preferencesManager.defaultTaskAlertMode
     val onboardingProfileAnswers: StateFlow<OnboardingProfileAnswers> = preferencesManager.onboardingProfileAnswers
+
+    fun completeInitialPermissionsSetup() {
+        preferencesManager.setInitialPermissionsSetupCompleted(true)
+    }
 
     fun setLocalDisplayName(name: String) {
         preferencesManager.setUserDisplayName(name)
@@ -782,15 +787,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var readyBackupRefreshJob: Job? = null
 
     init {
-        preferencesManager.checkDailyRandomColor()
-        NotificationHelper.initNotificationChannels(application)
         restoreTimerSnapshotOnStartup()
-        NextAlarmScheduler.scheduleNextAlarm(application)
         if (preferencesManager.getLastSeenWhatsNewVersion() != "0.7.11") {
             _whatsNewVisible.value = true
         }
-        viewModelScope.launch {
+        viewModelScope.launch(Dispatchers.IO) {
+            preferencesManager.checkDailyRandomColor()
+            NotificationHelper.initNotificationChannels(application)
+            NextAlarmScheduler.scheduleNextAlarm(application)
             repository.seedInitialDataIfNeeded()
+            refreshCalendarPermissionAndCalendars()
+            withContext(Dispatchers.Main) {
+                registerCalendarObserverIfPermitted()
+            }
+            com.example.calendar.CalendarSyncWorker.syncSchedule(
+                application,
+                preferencesManager.calendarSyncEnabled.value && _hasCalendarPermission.value
+            )
         }
         preferencesManager.timerSnapshotRevision
             .drop(1)
@@ -800,13 +813,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             .launchIn(viewModelScope)
-
-        refreshCalendarPermissionAndCalendars()
-        registerCalendarObserverIfPermitted()
-        com.example.calendar.CalendarSyncWorker.syncSchedule(
-            application,
-            preferencesManager.calendarSyncEnabled.value && _hasCalendarPermission.value
-        )
         combine(
             _selectedCalendarDate,
             hiddenExternalCalendarIds,

@@ -59,6 +59,7 @@ import com.example.ui.components.AchievementsDialog
 import com.example.ui.components.BackupDialog
 import com.example.ui.components.CitraMascote
 import com.example.ui.components.CreditsDialog
+import com.example.ui.components.InitialPermissionsSetupDialog
 import com.example.ui.components.MascotHumor
 import com.example.ui.components.WhatsNewDialog
 import com.example.ui.navigation.Screen
@@ -536,15 +537,45 @@ class MainActivity : ComponentActivity() {
                 var showQuickAddTaskDialog by remember { mutableStateOf(false) }
 
                 val achievements by viewModel.achievements.collectAsState()
+                val hasCompletedInitialPermissionsSetup by viewModel.hasCompletedInitialPermissionsSetup.collectAsState()
+                var showInitialPermissionsDialog by remember { mutableStateOf(false) }
+                var hasHandledPostNotificationPrompt by remember { mutableStateOf(false) }
 
-                // Request notification permission on Android 13+
+                fun evaluateAndMaybeOpenInitialPermissionsSetup() {
+                    if (!hasCompletedInitialPermissionsSetup) {
+                        val health = com.example.notifications.AlarmHealthChecker.inspect(this@MainActivity)
+                        val hasCalendar = com.example.calendar.CalendarContractSyncEngine.hasCalendarPermissions(this@MainActivity)
+                        if (!health.allAbsoluteClockOk || !hasCalendar) {
+                            showInitialPermissionsDialog = true
+                        } else {
+                            viewModel.completeInitialPermissionsSetup()
+                        }
+                    }
+                }
+
+                // Request notification permission on Android 13+, then prompt remaining essential permissions on first startup
                 val notificationPermissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestPermission()
-                ) {}
+                ) {
+                    hasHandledPostNotificationPrompt = true
+                    evaluateAndMaybeOpenInitialPermissionsSetup()
+                }
 
                 LaunchedEffect(Unit) {
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        val alreadyGranted = androidx.core.content.ContextCompat.checkSelfPermission(
+                            this@MainActivity,
+                            Manifest.permission.POST_NOTIFICATIONS
+                        ) == android.content.pm.PackageManager.PERMISSION_GRANTED
+                        if (alreadyGranted) {
+                            hasHandledPostNotificationPrompt = true
+                            evaluateAndMaybeOpenInitialPermissionsSetup()
+                        } else {
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    } else {
+                        hasHandledPostNotificationPrompt = true
+                        evaluateAndMaybeOpenInitialPermissionsSetup()
                     }
                 }
 
@@ -569,8 +600,9 @@ class MainActivity : ComponentActivity() {
                 val organizationSubTab by viewModel.organizationSubTab.collectAsState()
                 val timerAllowSwipe by viewModel.timerAllowSwipe.collectAsState()
 
-                // Trigger guided tutorial when entering each area for the first time
-                LaunchedEffect(pagerState.currentPage, organizationSubTab, screens) {
+                // Trigger guided tutorial when entering each area for the first time (after initial permissions setup finishes)
+                LaunchedEffect(pagerState.currentPage, organizationSubTab, screens, hasHandledPostNotificationPrompt, showInitialPermissionsDialog) {
+                    if (!hasHandledPostNotificationPrompt || showInitialPermissionsDialog) return@LaunchedEffect
                     when (screens.getOrNull(pagerState.currentPage)) {
                         Screen.Home -> viewModel.startTutorial(CitraTutorialArea.HOME)
                         Screen.Timer -> viewModel.startTutorial(CitraTutorialArea.TIMER)
@@ -1070,6 +1102,18 @@ class MainActivity : ComponentActivity() {
                                 syncToCalendar = syncToCalendar
                             )
                             showQuickAddTaskDialog = false
+                        }
+                    )
+                }
+
+                if (showInitialPermissionsDialog) {
+                    InitialPermissionsSetupDialog(
+                        onCalendarPermissionResult = { granted ->
+                            viewModel.onCalendarPermissionsResult(granted)
+                        },
+                        onFinishSetup = {
+                            viewModel.completeInitialPermissionsSetup()
+                            showInitialPermissionsDialog = false
                         }
                     )
                 }

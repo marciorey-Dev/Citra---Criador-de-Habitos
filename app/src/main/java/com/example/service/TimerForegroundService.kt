@@ -322,6 +322,26 @@ class TimerForegroundService : Service() {
         }
     }
 
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        try {
+            val appCtx = applicationContext
+            val snap = PreferencesManager(appCtx).loadTimerSnapshot()
+            if (snap != null && snap.isRunning && !snap.isPaused && !snap.isStopwatchMode && snap.targetEndTimeMillis > System.currentTimeMillis()) {
+                val phaseLabel = if (snap.phaseName == "BREAK") "Pausa" else "Foco"
+                com.example.notifications.DirectBootAlarmStore.saveTimerSlot(
+                    context = appCtx,
+                    isRunning = true,
+                    targetEndTimeMillis = snap.targetEndTimeMillis,
+                    phaseName = snap.phaseName,
+                    sessionToken = snap.sessionToken
+                )
+                NotificationHelper.scheduleTimerEndAlarm(appCtx, snap.targetEndTimeMillis, phaseLabel)
+            }
+            com.example.notifications.NextAlarmScheduler.scheduleNextAlarm(appCtx)
+        } catch (_: Exception) {}
+    }
+
     override fun onDestroy() {
         countdownJob?.cancel()
         serviceScope.cancel()
@@ -351,7 +371,26 @@ class TimerForegroundService : Service() {
                 } else {
                     appCtx.startService(intent)
                 }
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {
+                // Fallback if background FGS start is blocked: keep timer alarm armed + show ongoing notification
+                try {
+                    val phaseLabel = if (snap.phaseName == "BREAK") "Pausa" else "Foco"
+                    if (snap.isRunning && !snap.isStopwatchMode && snap.targetEndTimeMillis > System.currentTimeMillis()) {
+                        NotificationHelper.scheduleTimerEndAlarm(appCtx, snap.targetEndTimeMillis, phaseLabel)
+                    }
+                    val remSec = if (snap.isRunning && !snap.isStopwatchMode && snap.targetEndTimeMillis > 0L) {
+                        ((snap.targetEndTimeMillis - System.currentTimeMillis() + 999L) / 1000L).toInt().coerceAtLeast(0)
+                    } else {
+                        snap.remainingSeconds
+                    }
+                    NotificationHelper.showTimerOngoingNotification(
+                        context = appCtx,
+                        remainingSeconds = remSec,
+                        phaseLabel = phaseLabel,
+                        isPaused = snap.isPaused
+                    )
+                } catch (_: Exception) {}
+            }
         }
 
         fun stop(context: Context) {

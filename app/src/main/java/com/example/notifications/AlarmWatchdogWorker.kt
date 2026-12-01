@@ -64,12 +64,12 @@ class AlarmWatchdogWorker(
 
         fun schedulePeriodicWatchdog(context: Context) {
             try {
-                val request = PeriodicWorkRequestBuilder<AlarmWatchdogWorker>(6, TimeUnit.HOURS)
+                val request = PeriodicWorkRequestBuilder<AlarmWatchdogWorker>(2, TimeUnit.HOURS)
                     .build()
                 WorkManager.getInstance(context.applicationContext ?: context)
                     .enqueueUniquePeriodicWork(
                         UNIQUE_WORK_NAME,
-                        ExistingPeriodicWorkPolicy.KEEP,
+                        ExistingPeriodicWorkPolicy.UPDATE,
                         request
                     )
             } catch (_: Exception) {}

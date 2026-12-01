@@ -70,6 +70,11 @@ class PreferencesManager(private val context: Context) {
     private val _hasCompletedOnboarding = MutableStateFlow(prefs.getBoolean("has_completed_onboarding", false))
     val hasCompletedOnboarding: StateFlow<Boolean> = _hasCompletedOnboarding.asStateFlow()
 
+    private val _hasCompletedInitialPermissionsSetup = MutableStateFlow(
+        prefs.getBoolean("has_completed_initial_permissions_setup", false)
+    )
+    val hasCompletedInitialPermissionsSetup: StateFlow<Boolean> = _hasCompletedInitialPermissionsSetup.asStateFlow()
+
     private val _userDisplayName = MutableStateFlow(prefs.getString("user_display_name", "Viajante Citra") ?: "Viajante Citra")
     val userDisplayName: StateFlow<String> = _userDisplayName.asStateFlow()
 
@@ -388,6 +393,11 @@ class PreferencesManager(private val context: Context) {
         _hasCompletedOnboarding.value = completed
     }
 
+    fun setInitialPermissionsSetupCompleted(completed: Boolean = true) {
+        prefs.edit().putBoolean("has_completed_initial_permissions_setup", completed).apply()
+        _hasCompletedInitialPermissionsSetup.value = completed
+    }
+
     fun setUserDisplayName(name: String) {
         val clean = name.trim().ifBlank { "Viajante Citra" }
         prefs.edit().putString("user_display_name", clean).apply()
@@ -542,6 +552,7 @@ class PreferencesManager(private val context: Context) {
             "citra_timer_balls_json" to citraTimerBallsJson.value,
             "recent_external_docs_json" to (prefs.getString("recent_external_docs_json", "[]") ?: "[]"),
             "has_completed_onboarding" to _hasCompletedOnboarding.value,
+            "has_completed_initial_permissions_setup" to _hasCompletedInitialPermissionsSetup.value,
             "user_display_name" to _userDisplayName.value,
             "user_photo_path" to (_userPhotoPath.value ?: ""),
             "app_bg_uri" to (_appBgUri.value ?: ""),
@@ -675,6 +686,10 @@ class PreferencesManager(private val context: Context) {
         (map["has_completed_onboarding"] as? Boolean)?.let {
             editor.putBoolean("has_completed_onboarding", it)
             _hasCompletedOnboarding.value = it
+        }
+        (map["has_completed_initial_permissions_setup"] as? Boolean)?.let {
+            editor.putBoolean("has_completed_initial_permissions_setup", it)
+            _hasCompletedInitialPermissionsSetup.value = it
         }
         (map["user_display_name"] as? String)?.takeIf { it.isNotBlank() }?.let {
             val clean = it.trim()

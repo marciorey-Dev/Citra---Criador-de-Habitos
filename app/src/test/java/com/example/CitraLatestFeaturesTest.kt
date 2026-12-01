@@ -1,15 +1,19 @@
 package com.example
 
+import com.example.calendar.CalendarContractSyncEngine
 import com.example.data.model.FinanceBudget
 import com.example.data.model.FinanceCategoryIcons
 import com.example.data.model.FinanceEntry
 import com.example.data.model.FinanceEntryType
+import com.example.data.model.Habit
+import com.example.data.model.Task
 import com.example.data.model.datePickerUtcMillisToLocalMillis
 import com.example.data.model.formatMinorUnitsForInput
 import com.example.data.model.isSameLocalDayMillis
 import com.example.data.model.localMillisToDatePickerUtcMillis
 import com.example.data.model.parseDecimalToMinorUnits
 import com.example.data.model.resolveAnchoredEntryDateMillis
+import com.example.notifications.NextAlarmScheduler
 import com.example.ui.screens.organization.notes.ImageBlock
 import com.example.ui.screens.organization.notes.ObsidianMarkdownEngine
 import com.example.ui.screens.organization.notes.SmoothMarkdownConverter
@@ -158,5 +162,75 @@ class CitraLatestFeaturesTest {
         assertEquals("Compras do mês", budget.name)
         assertEquals("Carteira Principal", budget.walletName)
         assertEquals(50000L, budget.limitMinor)
+    }
+
+    @Test
+    fun `CalendarContractSyncEngine builds exact and advance reminder minutes for active tasks and clears for completed tasks`() {
+        val pendingWithAdvance = Task(
+            id = 1L,
+            title = "Reunião",
+            dueDateTimestamp = 1_800_000_000_000L,
+            reminderMinutesBefore = 15,
+            isCompleted = false
+        )
+        assertEquals(listOf(0, 15), CalendarContractSyncEngine.buildReminderMinutesForTask(pendingWithAdvance))
+
+        val pendingExactOnly = pendingWithAdvance.copy(reminderMinutesBefore = 0)
+        assertEquals(listOf(0), CalendarContractSyncEngine.buildReminderMinutesForTask(pendingExactOnly))
+
+        val completed = pendingWithAdvance.copy(isCompleted = true)
+        assertEquals(emptyList<Int>(), CalendarContractSyncEngine.buildReminderMinutesForTask(completed))
+
+        val wontDo = pendingWithAdvance.copy(isWontDo = true)
+        assertEquals(emptyList<Int>(), CalendarContractSyncEngine.buildReminderMinutesForTask(wontDo))
+    }
+
+    @Test
+    fun `NextAlarmScheduler pre-arms multiple independent task and habit alarm candidates in chronological order`() {
+        val now = 1_800_000_000_000L
+        val tasks = (1L..5L).map { idx ->
+            Task(
+                id = idx,
+                title = "Tarefa $idx",
+                dueDateTimestamp = now + (idx * 3_600_000L),
+                reminderMinutesBefore = 10
+            )
+        }
+        val taskCandidates = NextAlarmScheduler.findUpcomingTaskCandidates(
+            tasks = tasks,
+            snoozes = emptyList(),
+            defaultTaskSound = "sound_analog_warm_2",
+            nowMs = now,
+            limit = NextAlarmScheduler.MAX_PRE_ARMED_SLOTS
+        )
+        assertEquals(NextAlarmScheduler.MAX_PRE_ARMED_SLOTS, taskCandidates.size)
+        assertTrue(taskCandidates.zipWithNext().all { (a, b) -> a.triggerTime <= b.triggerTime })
+
+        val habits = listOf(
+            Habit(
+                id = 10L,
+                title = "Meditar",
+                reminderTime = "08:00",
+                reminderLeadMinutes = 10,
+                frequencyDays = "ALL"
+            ),
+            Habit(
+                id = 11L,
+                title = "Ler",
+                reminderTime = "20:00",
+                reminderLeadMinutes = 15,
+                frequencyDays = "ALL"
+            )
+        )
+        val habitCandidates = NextAlarmScheduler.findUpcomingHabitCandidates(
+            habits = habits,
+            snoozes = emptyList(),
+            defaultHabitSound = "sound_analog_warm_4",
+            notifyMissedHabits = true,
+            nowMs = now,
+            limit = NextAlarmScheduler.MAX_PRE_ARMED_SLOTS
+        )
+        assertTrue("Expected multiple pre-armed habit slots, got ${habitCandidates.size}", habitCandidates.size >= 4)
+        assertTrue(habitCandidates.zipWithNext().all { (a, b) -> a.triggerTime <= b.triggerTime })
     }
 }

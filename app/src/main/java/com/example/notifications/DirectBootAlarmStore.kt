@@ -3,6 +3,7 @@ package com.example.notifications
 import android.content.Context
 import android.content.SharedPreferences
 import android.os.Build
+import org.json.JSONArray
 import org.json.JSONObject
 
 data class DirectBootSlotRecord(
@@ -18,14 +19,16 @@ data class DirectBootSlotRecord(
 )
 
 /**
- * Mirrors scheduled alarm slots and active timer metadata into Device Encrypted (DE) storage
+ * Mirrors scheduled multi-slot alarm windows and active timer metadata into Device Encrypted (DE) storage
  * so BootReceiver (directBootAware = true) can restore exact AlarmClock slots on LOCKED_BOOT_COMPLETED
  * before the user enters their lockscreen PIN/pattern.
  */
 object DirectBootAlarmStore {
     private const val PREFS_NAME = "citra_direct_boot_alarms"
     private const val KEY_TASK_SLOT = "slot_task_json"
+    private const val KEY_TASK_SLOTS = "slots_task_json_array"
     private const val KEY_HABIT_SLOT = "slot_habit_json"
+    private const val KEY_HABIT_SLOTS = "slots_habit_json_array"
     private const val KEY_TIMER_END_MS = "timer_target_end_ms"
     private const val KEY_TIMER_PHASE = "timer_phase_name"
     private const val KEY_TIMER_RUNNING = "timer_is_running"
@@ -44,33 +47,67 @@ object DirectBootAlarmStore {
         return deContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     }
 
-    fun saveTaskSlot(context: Context, record: DirectBootSlotRecord?) {
+    fun saveTaskSlots(context: Context, records: List<DirectBootSlotRecord>) {
         val prefs = getDePrefs(context)
-        if (record == null) {
-            prefs.edit().remove(KEY_TASK_SLOT).apply()
+        if (records.isEmpty()) {
+            prefs.edit().remove(KEY_TASK_SLOTS).remove(KEY_TASK_SLOT).apply()
             return
         }
-        prefs.edit().putString(KEY_TASK_SLOT, encodeRecord(record)).apply()
+        val arr = JSONArray()
+        records.forEach { arr.put(encodeRecordJson(it)) }
+        prefs.edit()
+            .putString(KEY_TASK_SLOTS, arr.toString())
+            .putString(KEY_TASK_SLOT, encodeRecord(records.first()))
+            .apply()
     }
 
-    fun loadTaskSlot(context: Context): DirectBootSlotRecord? {
-        val raw = getDePrefs(context).getString(KEY_TASK_SLOT, null) ?: return null
-        return decodeRecord(raw)
+    fun loadTaskSlots(context: Context): List<DirectBootSlotRecord> {
+        val prefs = getDePrefs(context)
+        val rawArr = prefs.getString(KEY_TASK_SLOTS, null)
+        if (!rawArr.isNullOrBlank()) {
+            val parsed = decodeRecordsArray(rawArr)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val legacy = prefs.getString(KEY_TASK_SLOT, null)?.let { decodeRecord(it) }
+        return if (legacy != null) listOf(legacy) else emptyList()
     }
+
+    fun saveHabitSlots(context: Context, records: List<DirectBootSlotRecord>) {
+        val prefs = getDePrefs(context)
+        if (records.isEmpty()) {
+            prefs.edit().remove(KEY_HABIT_SLOTS).remove(KEY_HABIT_SLOT).apply()
+            return
+        }
+        val arr = JSONArray()
+        records.forEach { arr.put(encodeRecordJson(it)) }
+        prefs.edit()
+            .putString(KEY_HABIT_SLOTS, arr.toString())
+            .putString(KEY_HABIT_SLOT, encodeRecord(records.first()))
+            .apply()
+    }
+
+    fun loadHabitSlots(context: Context): List<DirectBootSlotRecord> {
+        val prefs = getDePrefs(context)
+        val rawArr = prefs.getString(KEY_HABIT_SLOTS, null)
+        if (!rawArr.isNullOrBlank()) {
+            val parsed = decodeRecordsArray(rawArr)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        val legacy = prefs.getString(KEY_HABIT_SLOT, null)?.let { decodeRecord(it) }
+        return if (legacy != null) listOf(legacy) else emptyList()
+    }
+
+    fun saveTaskSlot(context: Context, record: DirectBootSlotRecord?) {
+        saveTaskSlots(context, if (record != null) listOf(record) else emptyList())
+    }
+
+    fun loadTaskSlot(context: Context): DirectBootSlotRecord? = loadTaskSlots(context).firstOrNull()
 
     fun saveHabitSlot(context: Context, record: DirectBootSlotRecord?) {
-        val prefs = getDePrefs(context)
-        if (record == null) {
-            prefs.edit().remove(KEY_HABIT_SLOT).apply()
-            return
-        }
-        prefs.edit().putString(KEY_HABIT_SLOT, encodeRecord(record)).apply()
+        saveHabitSlots(context, if (record != null) listOf(record) else emptyList())
     }
 
-    fun loadHabitSlot(context: Context): DirectBootSlotRecord? {
-        val raw = getDePrefs(context).getString(KEY_HABIT_SLOT, null) ?: return null
-        return decodeRecord(raw)
-    }
+    fun loadHabitSlot(context: Context): DirectBootSlotRecord? = loadHabitSlots(context).firstOrNull()
 
     fun saveTimerSlot(
         context: Context,
@@ -108,7 +145,7 @@ object DirectBootAlarmStore {
         getDePrefs(context).edit().clear().apply()
     }
 
-    private fun encodeRecord(record: DirectBootSlotRecord): String {
+    private fun encodeRecordJson(record: DirectBootSlotRecord): JSONObject {
         return JSONObject().apply {
             put("slotKey", record.slotKey)
             put("triggerTime", record.triggerTime)
@@ -119,25 +156,44 @@ object DirectBootAlarmStore {
             put("soundUri", record.soundUri)
             put("loopAlarm", record.loopAlarm)
             put("isDisruptive", record.isDisruptive)
-        }.toString()
+        }
+    }
+
+    private fun encodeRecord(record: DirectBootSlotRecord): String = encodeRecordJson(record).toString()
+
+    private fun decodeRecordsArray(raw: String): List<DirectBootSlotRecord> {
+        return try {
+            val arr = JSONArray(raw)
+            val list = ArrayList<DirectBootSlotRecord>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                decodeRecordJson(obj)?.let { list.add(it) }
+            }
+            list
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     private fun decodeRecord(raw: String): DirectBootSlotRecord? {
         return try {
-            val obj = JSONObject(raw)
-            DirectBootSlotRecord(
-                slotKey = obj.optString("slotKey", ""),
-                triggerTime = obj.optLong("triggerTime", 0L),
-                type = obj.optString("type", ""),
-                entityId = obj.optLong("entityId", -1L),
-                title = obj.optString("title", "Citra"),
-                message = obj.optString("message", ""),
-                soundUri = obj.optString("soundUri", ""),
-                loopAlarm = obj.optBoolean("loopAlarm", false),
-                isDisruptive = obj.optBoolean("isDisruptive", false)
-            ).takeIf { it.triggerTime > 0L }
+            decodeRecordJson(JSONObject(raw))
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun decodeRecordJson(obj: JSONObject): DirectBootSlotRecord? {
+        return DirectBootSlotRecord(
+            slotKey = obj.optString("slotKey", ""),
+            triggerTime = obj.optLong("triggerTime", 0L),
+            type = obj.optString("type", ""),
+            entityId = obj.optLong("entityId", -1L),
+            title = obj.optString("title", "Citra"),
+            message = obj.optString("message", ""),
+            soundUri = obj.optString("soundUri", ""),
+            loopAlarm = obj.optBoolean("loopAlarm", false),
+            isDisruptive = obj.optBoolean("isDisruptive", false)
+        ).takeIf { it.triggerTime > 0L }
     }
 }

@@ -65,6 +65,7 @@ object CalendarContractSyncEngine {
             )
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
             putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+            putExtra(CalendarContract.Events.HAS_ALARM, 1)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
     }
@@ -284,6 +285,7 @@ object CalendarContractSyncEngine {
         val description = "Categoria: ${task.category} · Prioridade: ${task.priority.label}\nSincronizado pelo Citra"
         val now = System.currentTimeMillis()
 
+        val shouldAlertInCalendar = !task.isCompleted && !task.isWontDo
         val values = ContentValues().apply {
             put(CalendarContract.Events.TITLE, eventTitle)
             put(CalendarContract.Events.DESCRIPTION, description)
@@ -291,7 +293,7 @@ object CalendarContractSyncEngine {
             put(CalendarContract.Events.DTEND, endMs)
             put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
             put(CalendarContract.Events.CUSTOM_APP_PACKAGE, context.packageName)
-            put(CalendarContract.Events.HAS_ALARM, if (task.reminderMinutesBefore >= 0) 1 else 0)
+            put(CalendarContract.Events.HAS_ALARM, if (shouldAlertInCalendar) 1 else 0)
         }
 
         try {
@@ -300,6 +302,7 @@ object CalendarContractSyncEngine {
                 val updateUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId)
                 val updatedRows = context.contentResolver.update(updateUri, values, null, null)
                 if (updatedRows > 0) {
+                    syncEventReminders(context, existingId, task)
                     return@withContext task.copy(lastCalendarSyncAt = now)
                 }
             }
@@ -309,6 +312,7 @@ object CalendarContractSyncEngine {
             val insertedUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
             val newId = insertedUri?.lastPathSegment?.toLongOrNull()
             if (newId != null && newId > 0L) {
+                syncEventReminders(context, newId, task)
                 task.copy(calendarEventId = newId, lastCalendarSyncAt = now)
             } else {
                 task
@@ -318,6 +322,36 @@ object CalendarContractSyncEngine {
         } catch (_: Exception) {
             task
         }
+    }
+
+    internal fun buildReminderMinutesForTask(task: Task): List<Int> {
+        if (task.isCompleted || task.isWontDo) return emptyList()
+        val minutes = linkedSetOf(0)
+        if (task.reminderMinutesBefore > 0) {
+            minutes.add(task.reminderMinutesBefore.coerceIn(1, 10_080))
+        }
+        return minutes.toList()
+    }
+
+    private fun syncEventReminders(context: Context, eventId: Long, task: Task) {
+        if (eventId <= 0L) return
+        try {
+            context.contentResolver.delete(
+                CalendarContract.Reminders.CONTENT_URI,
+                "${CalendarContract.Reminders.EVENT_ID} = ?",
+                arrayOf(eventId.toString())
+            )
+            val reminderMinutes = buildReminderMinutesForTask(task)
+            for (mins in reminderMinutes) {
+                val rValues = ContentValues().apply {
+                    put(CalendarContract.Reminders.EVENT_ID, eventId)
+                    put(CalendarContract.Reminders.MINUTES, mins)
+                    put(CalendarContract.Reminders.METHOD, CalendarContract.Reminders.METHOD_ALERT)
+                }
+                context.contentResolver.insert(CalendarContract.Reminders.CONTENT_URI, rValues)
+            }
+        } catch (_: SecurityException) {
+        } catch (_: Exception) {}
     }
 
     suspend fun deleteTaskEvent(
