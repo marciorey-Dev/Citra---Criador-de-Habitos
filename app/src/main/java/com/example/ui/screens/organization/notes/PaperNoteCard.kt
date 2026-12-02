@@ -323,7 +323,7 @@ object PaperNotePalette {
         val opt = if (useDocDefault) {
             when (note.resolvedDocumentType) {
                 NoteDocumentType.PDF -> pdfDefaultOption
-                NoteDocumentType.DOCX -> docxDefaultOption
+                NoteDocumentType.DOCX, NoteDocumentType.PPT -> docxDefaultOption
                 NoteDocumentType.EPUB -> epubDefaultOption
                 NoteDocumentType.MOBI -> mobiDefaultOption
                 NoteDocumentType.CBZ -> cbzDefaultOption

@@ -1992,14 +1992,14 @@ fun NotesSubTab(
             title = when (target.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "Remover PDF"
                 NoteDocumentType.DOCX -> "Remover Word (.docx)"
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
                     "Remover ${target.resolvedDocumentType.label}"
                 NoteDocumentType.MARKDOWN -> "Mover para a Lixeira"
             },
             message = when (target.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "Deseja mover este PDF ('${target.title}') para a lixeira? O arquivo original no seu aparelho não será apagado."
                 NoteDocumentType.DOCX -> "Deseja mover este Word (.docx) ('${target.title}') para a lixeira? O arquivo original no seu aparelho não será apagado."
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
                     "Deseja mover '${target.title}' (${target.resolvedDocumentType.label}) para a lixeira? O arquivo original no seu aparelho não será apagado."
                 NoteDocumentType.MARKDOWN -> "Deseja mover a anotação '${target.title}' para a lixeira? Ela ficará disponível por 30 dias para restauração."
             },
@@ -3887,7 +3887,7 @@ fun NoteSubmenuDialog(
                             text = when (note.resolvedDocumentType) {
                                 NoteDocumentType.PDF -> "Mover PDF para a Lixeira"
                                 NoteDocumentType.DOCX -> "Mover Word para a Lixeira"
-                                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
+                                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
                                     "Mover ${note.resolvedDocumentType.label} para a Lixeira"
                                 NoteDocumentType.MARKDOWN -> "Mover para a Lixeira"
                             },

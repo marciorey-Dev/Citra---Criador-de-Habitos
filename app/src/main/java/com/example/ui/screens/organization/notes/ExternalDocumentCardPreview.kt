@@ -71,7 +71,7 @@ val Fb2SheetAccentColor = Color(0xFF0891B2)
 
 fun accentColorForDocType(docType: NoteDocumentType): Color = when (docType) {
     NoteDocumentType.PDF -> PdfSheetAccentColor
-    NoteDocumentType.DOCX -> DocxSheetAccentColor
+    NoteDocumentType.DOCX, NoteDocumentType.PPT -> DocxSheetAccentColor
     NoteDocumentType.EPUB -> EpubSheetAccentColor
     NoteDocumentType.MOBI -> MobiSheetAccentColor
     NoteDocumentType.CBZ -> CbzSheetAccentColor

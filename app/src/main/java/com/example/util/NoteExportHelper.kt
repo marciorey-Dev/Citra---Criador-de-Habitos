@@ -3364,14 +3364,15 @@ document.addEventListener("DOMContentLoaded", function() {
                             NoteDocumentType.EPUB,
                             NoteDocumentType.MOBI,
                             NoteDocumentType.CBZ,
-                            NoteDocumentType.FB2 -> {
+                            NoteDocumentType.FB2,
+                            NoteDocumentType.PPT -> {
                                 val ext = docType.fileExtension
                                 val stream = note.externalUri?.let {
                                     ExternalDocumentUriHelper.openInputStream(context, it)
                                 }
                                 if (stream != null) {
                                     stream.use { input ->
-                                        val shouldConvertFromDocxToFormat = docType == NoteDocumentType.DOCX &&
+                                        val shouldConvertFromDocxToFormat = (docType == NoteDocumentType.DOCX || docType == NoteDocumentType.PPT) &&
                                             format in setOf(BatchExportFormat.MARKDOWN, BatchExportFormat.TXT, BatchExportFormat.HTML)
                                         val shouldConvertFromEbookToFormat = docType.isEbookOrComic &&
                                             format in setOf(BatchExportFormat.MARKDOWN, BatchExportFormat.TXT, BatchExportFormat.HTML)
