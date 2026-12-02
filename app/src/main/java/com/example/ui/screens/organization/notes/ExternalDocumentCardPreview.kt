@@ -52,6 +52,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.NoteDocumentType
+import com.example.util.DevicePerformanceHelper
 import com.example.util.DocxBlock
 import com.example.util.DocxDocumentEngine
 import com.example.util.DocxRun
@@ -157,8 +158,31 @@ object DocumentCardPreviewCache {
         invalidateDocxPreview(uri)
     }
 
+    fun trimMemory(clearAll: Boolean) {
+        try {
+            synchronized(pdfThumbCache) {
+                if (clearAll) {
+                    pdfThumbCache.evictAll()
+                } else {
+                    val half = (pdfThumbCache.maxSize() / 2).coerceAtLeast(1)
+                    pdfThumbCache.trimToSize(half)
+                }
+            }
+        } catch (_: Throwable) {}
+        try {
+            synchronized(docxPreviewCache) {
+                if (clearAll) {
+                    docxPreviewCache.evictAll()
+                } else {
+                    docxPreviewCache.trimToSize(16)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
     suspend fun getOrRenderPdfThumbnail(context: Context, uriStr: String): Bitmap? {
         getPdfThumbnail(uriStr)?.let { return it }
+        val isLite = DevicePerformanceHelper.isLiteModeActive(context)
         val rendered = withContext(Dispatchers.IO) {
             previewSemaphore.withPermit {
                 getPdfThumbnail(uriStr)?.let { return@withPermit it }
@@ -167,10 +191,11 @@ object DocumentCardPreviewCache {
                         PdfRenderer(pfd).use { renderer ->
                             if (renderer.pageCount <= 0) return@use null
                             renderer.openPage(0).use { page ->
-                                val targetW = 300
+                                val targetW = if (isLite) 220 else 300
                                 val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                                val targetH = (targetW * ratio).toInt().coerceIn(200, 440)
-                                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                                val targetH = (targetW * ratio).toInt().coerceIn(160, if (isLite) 320 else 440)
+                                val cfg = if (isLite) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                                val bmp = Bitmap.createBitmap(targetW, targetH, cfg)
                                 bmp.eraseColor(AndroidColor.WHITE)
                                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 bmp

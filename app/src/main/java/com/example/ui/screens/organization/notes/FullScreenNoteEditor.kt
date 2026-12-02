@@ -223,18 +223,24 @@ fun FullScreenNoteEditor(
     var processedBackgroundBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var missingMediaItems by remember { mutableStateOf<List<String>>(emptyList()) }
 
-    LaunchedEffect(bgUri, bgBlur) {
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
+    LaunchedEffect(bgUri, bgBlur, isLiteMode) {
         if (!bgUri.isNullOrBlank()) {
             withContext(Dispatchers.IO) {
                 try {
+                    val maxBgDim = if (isLiteMode) {
+                        com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX
+                    } else {
+                        1080
+                    }
                     val original = MediaStorageHelper.decodeSampledBitmap(
                         context = context,
                         source = bgUri!!,
-                        maxDimensionPx = 1080,
+                        maxDimensionPx = maxBgDim,
                         preferredConfig = Bitmap.Config.RGB_565
                     )
                     if (original != null) {
-                        val radius = (bgBlur * 24).toInt().coerceAtLeast(0)
+                        val radius = if (isLiteMode) 0 else (bgBlur * 24).toInt().coerceAtLeast(0)
                         val processed = if (radius > 0) FastBlur.blur(original, radius) else original
                         if (processed !== original && !original.isRecycled) {
                             original.recycle()
@@ -1238,10 +1244,11 @@ fun FullScreenNoteEditor(
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
+                val noteLiteScrimBoost = if (isLiteMode && bgBlur > 0f) (bgBlur * 0.14f) else 0f
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color.Black.copy(alpha = 1f - bgBrightness))
+                        .background(Color.Black.copy(alpha = (1f - bgBrightness + noteLiteScrimBoost).coerceIn(0.1f, 0.9f)))
                 )
             }
 
@@ -3201,7 +3208,8 @@ private fun ObsidianWhatsAppAudioPlayer(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val eqPulse = if (isPlaying) {
+    val isLiteModeEq = com.example.util.LocalCitraLiteMode.current
+    val eqPulse = if (isPlaying && !isLiteModeEq) {
         val eqTransition = rememberInfiniteTransition(label = "obsidian_audio_eq")
         eqTransition.animateFloat(
             initialValue = 0.35f,

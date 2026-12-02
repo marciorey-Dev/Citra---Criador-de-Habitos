@@ -149,31 +149,48 @@ fun WelcomeIntroScreen(
     var bubbleIndex by remember { mutableIntStateOf(0) }
 
     // Entrance spring animation for the mascot
-    val entranceScale = remember { Animatable(0.25f) }
-    val entranceAlpha = remember { Animatable(0f) }
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
+    val entranceScale = remember { Animatable(if (isLiteMode) 1f else 0.25f) }
+    val entranceAlpha = remember { Animatable(if (isLiteMode) 1f else 0f) }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "citra_welcome_idle")
-    val floatOffsetY by infiniteTransition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "mascot_float"
-    )
-    val haloPulse by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.08f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "halo_pulse"
-    )
+    val floatOffsetY: Float
+    val haloPulse: Float
+    if (isLiteMode) {
+        floatOffsetY = 0f
+        haloPulse = 1f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "citra_welcome_idle")
+        floatOffsetY = infiniteTransition.animateFloat(
+            initialValue = -5f,
+            targetValue = 5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mascot_float"
+        ).value
+        haloPulse = infiniteTransition.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.08f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "halo_pulse"
+        ).value
+    }
 
     // Initial startup animation sequence
-    LaunchedEffect(Unit) {
+    LaunchedEffect(isLiteMode) {
+        if (isLiteMode) {
+            entranceAlpha.snapTo(1f)
+            entranceScale.snapTo(1f)
+            olharX = 0f
+            humor = MascotHumor.FELIZ
+            showHeaderText = true
+            showProfileCard = true
+            return@LaunchedEffect
+        }
         launch {
             entranceAlpha.animateTo(1f, animationSpec = tween(320))
         }

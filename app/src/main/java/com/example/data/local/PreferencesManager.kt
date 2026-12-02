@@ -3,6 +3,8 @@ package com.example.data.local
 import android.content.Context
 import android.content.SharedPreferences
 import com.example.ui.theme.ThemeAccent
+import com.example.util.DevicePerformanceHelper
+import com.example.util.PerformanceMode
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -50,6 +52,10 @@ class PreferencesManager(private val context: Context) {
     // Keep screen on during timer
     private val _keepScreenOn = MutableStateFlow(prefs.getBoolean("keep_screen_on", true))
     val keepScreenOn: StateFlow<Boolean> = _keepScreenOn.asStateFlow()
+
+    // Performance Mode ("AUTO", "LITE", "FULL") & resolved Lite Mode state
+    val performanceMode: StateFlow<PerformanceMode> get() = sharedPerformanceMode.asStateFlow()
+    val isLiteModeActive: StateFlow<Boolean> get() = sharedIsLiteModeActive.asStateFlow()
 
     // Notification settings (backed by process-wide shared StateFlow)
     val settings: StateFlow<NotificationSettings> get() = sharedSettings.asStateFlow()
@@ -125,9 +131,23 @@ class PreferencesManager(private val context: Context) {
                 sharedCitraTimerBallsJson.value = prefs.getString("citra_timer_balls_json", "[]") ?: "[]"
                 sharedPendingCelebration.value = loadPendingTimerCelebrationInternal()
                 sharedSettings.value = loadSettings()
+                val loadedPerfMode = PerformanceMode.fromId(prefs.getString("performance_mode", PerformanceMode.AUTO.id))
+                sharedPerformanceMode.value = loadedPerfMode
+                sharedIsLiteModeActive.value = DevicePerformanceHelper.updateActiveLiteMode(context, loadedPerfMode)
                 sharedTimerSnapshotRevision.value = 0L
             }
         }
+    }
+
+    fun setPerformanceMode(mode: PerformanceMode) {
+        prefs.edit().putString("performance_mode", mode.id).apply()
+        sharedPerformanceMode.value = mode
+        sharedIsLiteModeActive.value = DevicePerformanceHelper.updateActiveLiteMode(context, mode)
+    }
+
+    fun refreshHardwarePerformanceState() {
+        val mode = sharedPerformanceMode.value
+        sharedIsLiteModeActive.value = DevicePerformanceHelper.refreshIfAuto(context, mode)
     }
 
     // Timer Behavior Preferences: continuous cycles, dial tap to pause/resume, horizontal swipe navigation
@@ -475,15 +495,56 @@ class PreferencesManager(private val context: Context) {
     }
 
     private fun loadSettings(): NotificationSettings {
+        val rawTaskSound = prefs.getString("task_sound", SoundEffectsManager.DEFAULT_TASK_SOUND_ID) ?: SoundEffectsManager.DEFAULT_TASK_SOUND_ID
+        val rawHabitSound = prefs.getString("habit_sound", SoundEffectsManager.DEFAULT_HABIT_SOUND_ID) ?: SoundEffectsManager.DEFAULT_HABIT_SOUND_ID
+        val rawPomodoroSound = prefs.getString("pomodoro_sound", SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID) ?: SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID
+        val rawAchievementSound = prefs.getString("achievement_sound", SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID) ?: SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID
+        val rawAlertSound = prefs.getString("alert_sound", SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID) ?: SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID
+
+        val taskSoundUri = prefs.getString("task_sound_uri", "") ?: ""
+        val habitSoundUri = prefs.getString("habit_sound_uri", "") ?: ""
+        val pomodoroSoundUri = prefs.getString("pomodoro_sound_uri", "") ?: ""
+
+        val taskSound = if (taskSoundUri.isNotBlank() && rawTaskSound == "Personalizado") {
+            "Personalizado"
+        } else {
+            SoundEffectsManager.resolveCanonicalSoundId(rawTaskSound, SoundEffectsManager.DEFAULT_TASK_SOUND_ID)
+        }
+        val habitSound = if (habitSoundUri.isNotBlank() && rawHabitSound == "Personalizado") {
+            "Personalizado"
+        } else {
+            SoundEffectsManager.resolveCanonicalSoundId(rawHabitSound, SoundEffectsManager.DEFAULT_HABIT_SOUND_ID)
+        }
+        val pomodoroSound = if (pomodoroSoundUri.isNotBlank() && rawPomodoroSound == "Personalizado") {
+            "Personalizado"
+        } else {
+            SoundEffectsManager.resolveCanonicalSoundId(rawPomodoroSound, SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID)
+        }
+        val achievementSound = SoundEffectsManager.resolveCanonicalSoundId(rawAchievementSound, SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID)
+        val alertSound = SoundEffectsManager.resolveCanonicalSoundId(rawAlertSound, SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID)
+
+        if (taskSound != rawTaskSound || habitSound != rawHabitSound || pomodoroSound != rawPomodoroSound ||
+            achievementSound != rawAchievementSound || alertSound != rawAlertSound
+        ) {
+            prefs.edit().apply {
+                if (taskSound != rawTaskSound) putString("task_sound", taskSound)
+                if (habitSound != rawHabitSound) putString("habit_sound", habitSound)
+                if (pomodoroSound != rawPomodoroSound) putString("pomodoro_sound", pomodoroSound)
+                if (achievementSound != rawAchievementSound) putString("achievement_sound", achievementSound)
+                if (alertSound != rawAlertSound) putString("alert_sound", alertSound)
+                apply()
+            }
+        }
+
         return NotificationSettings(
-            taskSound = prefs.getString("task_sound", SoundEffectsManager.DEFAULT_TASK_SOUND_ID) ?: SoundEffectsManager.DEFAULT_TASK_SOUND_ID,
-            taskSoundUri = prefs.getString("task_sound_uri", "") ?: "",
-            habitSound = prefs.getString("habit_sound", SoundEffectsManager.DEFAULT_HABIT_SOUND_ID) ?: SoundEffectsManager.DEFAULT_HABIT_SOUND_ID,
-            habitSoundUri = prefs.getString("habit_sound_uri", "") ?: "",
-            pomodoroSound = prefs.getString("pomodoro_sound", SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID) ?: SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID,
-            pomodoroSoundUri = prefs.getString("pomodoro_sound_uri", "") ?: "",
-            achievementSound = prefs.getString("achievement_sound", SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID) ?: SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID,
-            alertSound = prefs.getString("alert_sound", SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID) ?: SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID,
+            taskSound = taskSound,
+            taskSoundUri = taskSoundUri,
+            habitSound = habitSound,
+            habitSoundUri = habitSoundUri,
+            pomodoroSound = pomodoroSound,
+            pomodoroSoundUri = pomodoroSoundUri,
+            achievementSound = achievementSound,
+            alertSound = alertSound,
             vibrate = prefs.getBoolean("vibrate", true),
             headsUpBanner = prefs.getBoolean("heads_up", true),
             notifyAchievements = prefs.getBoolean("notify_achievements", true),
@@ -517,6 +578,7 @@ class PreferencesManager(private val context: Context) {
             "theme_accent" to _themeAccent.value.name,
             "default_start_tab" to _defaultStartTab.value,
             "keep_screen_on" to _keepScreenOn.value,
+            "performance_mode" to sharedPerformanceMode.value.id,
             "task_sound" to s.taskSound,
             "task_sound_uri" to s.taskSoundUri,
             "habit_sound" to s.habitSound,
@@ -613,6 +675,12 @@ class PreferencesManager(private val context: Context) {
         (map["keep_screen_on"] as? Boolean)?.let {
             editor.putBoolean("keep_screen_on", it)
             _keepScreenOn.value = it
+        }
+        (map["performance_mode"] as? String)?.let { rawMode ->
+            val mode = PerformanceMode.fromId(rawMode)
+            editor.putString("performance_mode", mode.id)
+            sharedPerformanceMode.value = mode
+            sharedIsLiteModeActive.value = DevicePerformanceHelper.updateActiveLiteMode(context, mode)
         }
         (map["timer_continuous_mode"] as? Boolean)?.let {
             editor.putBoolean("timer_continuous_mode", it)
@@ -819,17 +887,32 @@ class PreferencesManager(private val context: Context) {
             _showExternalEventsInCalendar.value = it
         }
 
-        // Standard notification and sound effects settings
+        // Standard notification and sound effects settings (redirect any legacy sound IDs automatically)
         val curSettings = sharedSettings.value
+        val importedTaskUri = (map["task_sound_uri"] as? String) ?: curSettings.taskSoundUri
+        val importedHabitUri = (map["habit_sound_uri"] as? String) ?: curSettings.habitSoundUri
+        val importedPomodoroUri = (map["pomodoro_sound_uri"] as? String) ?: curSettings.pomodoroSoundUri
+        val rawImportedTask = (map["task_sound"] as? String) ?: curSettings.taskSound
+        val rawImportedHabit = (map["habit_sound"] as? String) ?: curSettings.habitSound
+        val rawImportedPomodoro = (map["pomodoro_sound"] as? String) ?: curSettings.pomodoroSound
         val newSettings = curSettings.copy(
-            taskSound = (map["task_sound"] as? String) ?: curSettings.taskSound,
-            taskSoundUri = (map["task_sound_uri"] as? String) ?: curSettings.taskSoundUri,
-            habitSound = (map["habit_sound"] as? String) ?: curSettings.habitSound,
-            habitSoundUri = (map["habit_sound_uri"] as? String) ?: curSettings.habitSoundUri,
-            pomodoroSound = (map["pomodoro_sound"] as? String) ?: curSettings.pomodoroSound,
-            pomodoroSoundUri = (map["pomodoro_sound_uri"] as? String) ?: curSettings.pomodoroSoundUri,
-            achievementSound = (map["achievement_sound"] as? String) ?: curSettings.achievementSound,
-            alertSound = (map["alert_sound"] as? String) ?: curSettings.alertSound,
+            taskSound = if (importedTaskUri.isNotBlank() && rawImportedTask == "Personalizado") "Personalizado"
+                else SoundEffectsManager.resolveCanonicalSoundId(rawImportedTask, SoundEffectsManager.DEFAULT_TASK_SOUND_ID),
+            taskSoundUri = importedTaskUri,
+            habitSound = if (importedHabitUri.isNotBlank() && rawImportedHabit == "Personalizado") "Personalizado"
+                else SoundEffectsManager.resolveCanonicalSoundId(rawImportedHabit, SoundEffectsManager.DEFAULT_HABIT_SOUND_ID),
+            habitSoundUri = importedHabitUri,
+            pomodoroSound = if (importedPomodoroUri.isNotBlank() && rawImportedPomodoro == "Personalizado") "Personalizado"
+                else SoundEffectsManager.resolveCanonicalSoundId(rawImportedPomodoro, SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID),
+            pomodoroSoundUri = importedPomodoroUri,
+            achievementSound = SoundEffectsManager.resolveCanonicalSoundId(
+                (map["achievement_sound"] as? String) ?: curSettings.achievementSound,
+                SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID
+            ),
+            alertSound = SoundEffectsManager.resolveCanonicalSoundId(
+                (map["alert_sound"] as? String) ?: curSettings.alertSound,
+                SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID
+            ),
             vibrate = (map["vibrate"] as? Boolean) ?: curSettings.vibrate,
             headsUpBanner = (map["heads_up"] as? Boolean) ?: curSettings.headsUpBanner,
             notifyAchievements = (map["notify_achievements"] as? Boolean) ?: curSettings.notifyAchievements,
@@ -869,28 +952,38 @@ class PreferencesManager(private val context: Context) {
     }
 
     fun updateSettings(newSettings: NotificationSettings) {
+        val normalized = newSettings.copy(
+            taskSound = if (newSettings.taskSoundUri.isNotBlank() && newSettings.taskSound == "Personalizado") "Personalizado"
+                else SoundEffectsManager.resolveCanonicalSoundId(newSettings.taskSound, SoundEffectsManager.DEFAULT_TASK_SOUND_ID),
+            habitSound = if (newSettings.habitSoundUri.isNotBlank() && newSettings.habitSound == "Personalizado") "Personalizado"
+                else SoundEffectsManager.resolveCanonicalSoundId(newSettings.habitSound, SoundEffectsManager.DEFAULT_HABIT_SOUND_ID),
+            pomodoroSound = if (newSettings.pomodoroSoundUri.isNotBlank() && newSettings.pomodoroSound == "Personalizado") "Personalizado"
+                else SoundEffectsManager.resolveCanonicalSoundId(newSettings.pomodoroSound, SoundEffectsManager.DEFAULT_POMODORO_SOUND_ID),
+            achievementSound = SoundEffectsManager.resolveCanonicalSoundId(newSettings.achievementSound, SoundEffectsManager.DEFAULT_ACHIEVEMENT_SOUND_ID),
+            alertSound = SoundEffectsManager.resolveCanonicalSoundId(newSettings.alertSound, SoundEffectsManager.DEFAULT_NOTIFICATION_SOUND_ID)
+        )
         prefs.edit().apply {
-            putString("task_sound", newSettings.taskSound)
-            putString("task_sound_uri", newSettings.taskSoundUri)
-            putString("habit_sound", newSettings.habitSound)
-            putString("habit_sound_uri", newSettings.habitSoundUri)
-            putString("pomodoro_sound", newSettings.pomodoroSound)
-            putString("pomodoro_sound_uri", newSettings.pomodoroSoundUri)
-            putString("achievement_sound", newSettings.achievementSound)
-            putString("alert_sound", newSettings.alertSound)
-            putBoolean("vibrate", newSettings.vibrate)
-            putBoolean("heads_up", newSettings.headsUpBanner)
-            putBoolean("notify_achievements", newSettings.notifyAchievements)
-            putBoolean("notify_missed_habits", newSettings.notifyMissedHabits)
-            putBoolean("ambient_music_in_app", newSettings.ambientBreakMusicInApp)
-            putFloat("ambient_music_volume", newSettings.ambientMusicVolume)
-            putBoolean("override_silent_mode", newSettings.overrideSilentMode)
-            putBoolean("pomodoro_disruptive_alarm", newSettings.pomodoroDisruptiveAlarm)
+            putString("task_sound", normalized.taskSound)
+            putString("task_sound_uri", normalized.taskSoundUri)
+            putString("habit_sound", normalized.habitSound)
+            putString("habit_sound_uri", normalized.habitSoundUri)
+            putString("pomodoro_sound", normalized.pomodoroSound)
+            putString("pomodoro_sound_uri", normalized.pomodoroSoundUri)
+            putString("achievement_sound", normalized.achievementSound)
+            putString("alert_sound", normalized.alertSound)
+            putBoolean("vibrate", normalized.vibrate)
+            putBoolean("heads_up", normalized.headsUpBanner)
+            putBoolean("notify_achievements", normalized.notifyAchievements)
+            putBoolean("notify_missed_habits", normalized.notifyMissedHabits)
+            putBoolean("ambient_music_in_app", normalized.ambientBreakMusicInApp)
+            putFloat("ambient_music_volume", normalized.ambientMusicVolume)
+            putBoolean("override_silent_mode", normalized.overrideSilentMode)
+            putBoolean("pomodoro_disruptive_alarm", normalized.pomodoroDisruptiveAlarm)
             apply()
         }
-        sharedSettings.value = newSettings
+        sharedSettings.value = normalized
         try {
-            com.example.notifications.NotificationHelper.prewarmChannelsForNewSettings(context, newSettings)
+            com.example.notifications.NotificationHelper.prewarmChannelsForNewSettings(context, normalized)
         } catch (_: Exception) {}
     }
 
@@ -1650,6 +1743,8 @@ class PreferencesManager(private val context: Context) {
         private val sharedPendingCelebration = MutableStateFlow<PendingTimerCelebration?>(null)
         private val sharedTimerSnapshotRevision = MutableStateFlow(0L)
         private val sharedSettings = MutableStateFlow(NotificationSettings())
+        private val sharedPerformanceMode = MutableStateFlow(PerformanceMode.AUTO)
+        private val sharedIsLiteModeActive = MutableStateFlow(false)
 
         private val LEGACY_DEFAULT_TOOLBAR_ORDER = listOf(
             "bold", "italic", "inline_code", "titles", "checklist", "list",

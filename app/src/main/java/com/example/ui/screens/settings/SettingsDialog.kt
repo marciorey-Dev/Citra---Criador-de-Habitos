@@ -47,6 +47,8 @@ import com.example.ui.screens.welcome.ProfileQuestionnaireDialog
 import com.example.ui.theme.RedAction
 import com.example.ui.theme.ThemeAccent
 import com.example.util.AmbientBreakMusicManager
+import com.example.util.DevicePerformanceHelper
+import com.example.util.PerformanceMode
 import com.example.util.SoundEffectsManager
 
 @Composable
@@ -80,6 +82,11 @@ fun SettingsScreen(
     val onboardingProfileAnswers by viewModel.onboardingProfileAnswers.collectAsState()
     val localDisplayName by viewModel.localDisplayName.collectAsState()
     val categories by viewModel.categories.collectAsState()
+    val performanceMode by viewModel.performanceMode.collectAsState()
+    val isLiteModeActive by viewModel.isLiteModeActive.collectAsState()
+    val hardwareProfile = remember(performanceMode, isLiteModeActive) {
+        DevicePerformanceHelper.inspectHardware(context)
+    }
 
     // Google Calendar Sync States
     val hasCalendarPermission by viewModel.hasCalendarPermission.collectAsState()
@@ -356,7 +363,118 @@ fun SettingsScreen(
                 }
             }
 
-            // ==================== 2. TIMER ARANCIA ====================
+            // ==================== 2. DESEMPENHO & MODO LEVE ====================
+            item {
+                SettingsSectionHeader(
+                    icon = Icons.Default.Speed,
+                    title = "Desempenho & Modo Leve"
+                )
+                SettingsGroupCard {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Perfil de renderização",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = if (isLiteModeActive) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                }
+                            ) {
+                                Text(
+                                    text = if (isLiteModeActive) "Modo Leve ativo" else "Modo Completo ativo",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isLiteModeActive) {
+                                        MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    },
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                )
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PerformanceMode.entries.forEach { mode ->
+                                val isSel = performanceMode == mode
+                                val icon = when (mode) {
+                                    PerformanceMode.AUTO -> Icons.Default.Memory
+                                    PerformanceMode.LITE -> Icons.Default.BatterySaver
+                                    PerformanceMode.FULL -> Icons.Default.AutoAwesome
+                                }
+                                FilterChip(
+                                    selected = isSel,
+                                    onClick = { viewModel.setPerformanceMode(mode) },
+                                    label = {
+                                        Text(
+                                            text = mode.label,
+                                            fontSize = 11.5.sp,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    },
+                                    leadingIcon = {
+                                        Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp))
+                                    },
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("settings_perf_mode_${mode.id}")
+                                )
+                            }
+                        }
+
+                        Text(
+                            text = performanceMode.description,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Hardware: ${hardwareProfile.formattedSummary}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        Text(
+                            text = "No Modo Leve: desativa física por sensor e partículas do timer, evita desfoque na CPU, reduz cache de RAM e decodifica imagens em RGB_565 (até 720p).",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            // ==================== 3. TIMER ARANCIA ====================
             item {
                 SettingsSectionHeader(
                     icon = Icons.Default.Timer,

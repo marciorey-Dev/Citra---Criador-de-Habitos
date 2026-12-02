@@ -29,6 +29,8 @@ import com.example.service.TimerForegroundService
 import com.example.ui.theme.ThemeAccent
 import com.example.ui.tutorial.ActiveTutorialState
 import com.example.ui.tutorial.CitraTutorialArea
+import com.example.util.DevicePerformanceHelper
+import com.example.util.PerformanceMode
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.*
@@ -276,6 +278,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setKeepScreenOn(enabled: Boolean) {
         preferencesManager.setKeepScreenOn(enabled)
+    }
+
+    val performanceMode: StateFlow<PerformanceMode> = preferencesManager.performanceMode
+    val isLiteModeActive: StateFlow<Boolean> = preferencesManager.isLiteModeActive
+
+    fun setPerformanceMode(mode: PerformanceMode) {
+        preferencesManager.setPerformanceMode(mode)
+    }
+
+    fun refreshHardwarePerformanceState() {
+        preferencesManager.refreshHardwarePerformanceState()
     }
 
     val welcomePhrasesEnabled: StateFlow<Boolean> = preferencesManager.welcomePhrasesEnabled
@@ -1691,35 +1704,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } catch (_: Exception) {}
                 }
 
-                val previewWarmupJob = launch {
-                    // Pre-warm first 6 external PDF/DOCX previews under a 2.2s ceiling for fluid Notes tab entry
-                    try {
-                        kotlinx.coroutines.withTimeoutOrNull(2200L) {
-                            val allNotes = repository.getAllNotesSync()
-                            val externalDocs = allNotes
-                                .filter { !it.isDeleted && !it.isArchived && it.isExternalDocument && !it.externalUri.isNullOrBlank() }
-                                .sortedByDescending { it.updatedAt }
-                                .take(6)
-                            externalDocs.forEach { doc ->
-                                com.example.ui.screens.organization.notes.DocumentCardPreviewCache.prewarmDocumentPreview(
-                                    context = context,
-                                    uriStr = doc.externalUri!!,
-                                    docType = doc.resolvedDocumentType
-                                )
-                            }
-                        }
-                    } catch (_: Exception) {}
-                }
-
                 foldersJob.join()
                 dbWarmupJob.join()
-                previewWarmupJob.join()
             }
 
             _isStartupScanDone.value = true
 
             if (recordsError != null) {
                 _userMessage.emit(recordsError)
+            }
+
+            // Pre-warm external document previews asynchronously after startup is ready so cold launch is never blocked
+            launch {
+                try {
+                    val isLite = DevicePerformanceHelper.isLiteModeActive(context)
+                    val limit = if (isLite) 2 else 6
+                    kotlinx.coroutines.withTimeoutOrNull(2200L) {
+                        val allNotes = repository.getAllNotesSync()
+                        val externalDocs = allNotes
+                            .filter { !it.isDeleted && !it.isArchived && it.isExternalDocument && !it.externalUri.isNullOrBlank() }
+                            .sortedByDescending { it.updatedAt }
+                            .take(limit)
+                        externalDocs.forEach { doc ->
+                            com.example.ui.screens.organization.notes.DocumentCardPreviewCache.prewarmDocumentPreview(
+                                context = context,
+                                uriStr = doc.externalUri!!,
+                                docType = doc.resolvedDocumentType
+                            )
+                        }
+                    }
+                } catch (_: Exception) {}
             }
         }
     }

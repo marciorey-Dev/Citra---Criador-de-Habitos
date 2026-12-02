@@ -1,35 +1,42 @@
 package com.example
 
 import android.app.Application
+import android.content.ComponentCallbacks2
+import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import androidx.core.content.ContextCompat
+import coil.Coil
 import coil.ImageLoader
 import coil.ImageLoaderFactory
+import coil.disk.DiskCache
 import coil.intercept.Interceptor
+import coil.memory.MemoryCache
 import coil.request.ErrorResult
 import coil.request.ImageResult
-import okhttp3.Call
-import okhttp3.Callback
-import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.Protocol
-import okhttp3.Request
-import okhttp3.Response
-import okhttp3.ResponseBody.Companion.toResponseBody
-import okio.Timeout
+import coil.size.Dimension
+import coil.size.Precision
+import com.example.ui.screens.organization.notes.DocumentCardPreviewCache
+import com.example.util.DevicePerformanceHelper
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.Request
+import okhttp3.Response
+import okio.Timeout
 import java.io.IOException
 
 /**
- * Application entry point configuring Citra's offline-safe Coil ImageLoader so
- * any remote http/https URL never triggers an uncaught SecurityException on OkHttp
- * background dispatcher threads when Wi-Fi or mobile data is active without INTERNET permission.
+ * Application entry point configuring Citra's offline-safe Coil ImageLoader with
+ * hardware-adaptive RAM/disk caches, Lite Mode 720p RGB_565 decoding, and memory-trim handling.
  */
 class CitraApplication : Application(), ImageLoaderFactory {
 
     override fun onCreate() {
         super.onCreate()
+        DevicePerformanceHelper.isLiteModeActive(this)
         CoroutineScope(Dispatchers.IO).launch {
             try {
                 com.example.notifications.NotificationHelper.initNotificationChannels(this@CitraApplication)
@@ -44,9 +51,28 @@ class CitraApplication : Application(), ImageLoaderFactory {
             android.Manifest.permission.INTERNET
         ) == PackageManager.PERMISSION_GRANTED
 
+        val isLite = DevicePerformanceHelper.isLiteModeActive(this)
+        val memoryPercent = DevicePerformanceHelper.recommendedCoilMemoryPercent(this)
+        val diskBytes = DevicePerformanceHelper.recommendedCoilDiskCacheBytes(this)
+
         val builder = ImageLoader.Builder(this)
             .respectCacheHeaders(false)
+            .allowRgb565(true)
+            .bitmapConfig(if (isLite) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(memoryPercent)
+                    .weakReferencesEnabled(true)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(cacheDir.resolve("citra_image_cache"))
+                    .maxSizeBytes(diskBytes)
+                    .build()
+            }
             .components {
+                add(LiteModeImageInterceptor(this@CitraApplication))
                 add(OfflineNetworkBlockingInterceptor(hasInternetPermission))
             }
 
@@ -55,6 +81,63 @@ class CitraApplication : Application(), ImageLoaderFactory {
         }
 
         return builder.build()
+    }
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW ||
+            level >= ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN
+        ) {
+            trimImageAndPreviewCaches(trimAll = level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND)
+        }
+    }
+
+    override fun onLowMemory() {
+        super.onLowMemory()
+        trimImageAndPreviewCaches(trimAll = true)
+    }
+
+    private fun trimImageAndPreviewCaches(trimAll: Boolean) {
+        try {
+            val loader = Coil.imageLoader(this)
+            loader.memoryCache?.let { memCache ->
+                if (trimAll) {
+                    memCache.clear()
+                } else {
+                    memCache.trimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW)
+                }
+            }
+        } catch (_: Throwable) {}
+        try {
+            DocumentCardPreviewCache.trimMemory(clearAll = trimAll)
+        } catch (_: Throwable) {}
+    }
+}
+
+internal class LiteModeImageInterceptor(
+    private val context: Context
+) : Interceptor {
+    override suspend fun intercept(chain: Interceptor.Chain): ImageResult {
+        if (!DevicePerformanceHelper.isLiteModeActive(context)) {
+            return chain.proceed(chain.request)
+        }
+        val maxDim = DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX
+        val curSize = chain.size
+        val curW = (curSize.width as? Dimension.Pixels)?.px
+        val curH = (curSize.height as? Dimension.Pixels)?.px
+
+        val reqBuilder = chain.request.newBuilder()
+            .allowRgb565(true)
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .precision(Precision.INEXACT)
+
+        if (curW == null || curH == null || curW > maxDim || curH > maxDim) {
+            val targetW = curW?.coerceAtMost(maxDim) ?: maxDim
+            val targetH = curH?.coerceAtMost(maxDim) ?: maxDim
+            reqBuilder.size(targetW, targetH)
+        }
+
+        return chain.proceed(reqBuilder.build())
     }
 }
 

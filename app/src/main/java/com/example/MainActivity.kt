@@ -1,8 +1,13 @@
 package com.example
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -76,6 +81,8 @@ import com.example.ui.tutorial.CitraSpotlightOverlay
 import com.example.ui.tutorial.CitraTutorialArea
 import com.example.ui.tutorial.tutorialTarget
 import com.example.util.AmbientBreakMusicManager
+import com.example.util.DevicePerformanceHelper
+import com.example.util.LocalCitraLiteMode
 import com.example.notifications.ActiveAlarmData
 import com.example.notifications.ActiveAlarmManager
 import com.example.ui.screens.alarm.AlarmScreen
@@ -191,6 +198,26 @@ class MainActivity : ComponentActivity() {
             val themeAccent by viewModel.themeAccent.collectAsState()
             val defaultStartTab by viewModel.defaultStartTab.collectAsState()
             val keepScreenOn by viewModel.keepScreenOn.collectAsState()
+            val isLiteMode by viewModel.isLiteModeActive.collectAsState()
+
+            DisposableEffect(Unit) {
+                val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+                val receiver = object : BroadcastReceiver() {
+                    override fun onReceive(ctx: Context?, intent: Intent?) {
+                        viewModel.refreshHardwarePerformanceState()
+                    }
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
+                } else {
+                    registerReceiver(receiver, filter)
+                }
+                onDispose {
+                    try {
+                        unregisterReceiver(receiver)
+                    } catch (_: Exception) {}
+                }
+            }
             val isTimerRunning by remember {
                 viewModel.pomodoroState.map { it.isRunning }.distinctUntilChanged()
             }.collectAsState(initial = viewModel.pomodoroState.value.isRunning)
@@ -255,7 +282,8 @@ class MainActivity : ComponentActivity() {
             )
 
             androidx.compose.runtime.CompositionLocalProvider(
-                androidx.compose.ui.platform.LocalDensity provides normalizedDensity
+                androidx.compose.ui.platform.LocalDensity provides normalizedDensity,
+                LocalCitraLiteMode provides isLiteMode
             ) {
                 CitraTheme(darkTheme = effectiveDark, accent = themeAccent) {
                 // Save any open note immediately before showing the 00:00 alarm screen
@@ -312,11 +340,16 @@ class MainActivity : ComponentActivity() {
                     isWallpaperWarm = true
                 }
 
-                LaunchedEffect(appBgUri, appBgBlur) {
+                LaunchedEffect(appBgUri, appBgBlur, isLiteMode) {
                     val uriStr = appBgUri
                     if (!uriStr.isNullOrBlank()) {
                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                             try {
+                                val maxAllowedDim = if (isLiteMode) {
+                                    DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX
+                                } else {
+                                    1080
+                                }
                                 val boundsOpts = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
                                 val localFile = java.io.File(uriStr)
                                 if (localFile.exists()) {
@@ -328,7 +361,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 var sampleSize = 1
                                 val maxDim = maxOf(boundsOpts.outWidth, boundsOpts.outHeight)
-                                while (maxDim / sampleSize > 1080) {
+                                while (maxDim / sampleSize > maxAllowedDim) {
                                     sampleSize *= 2
                                 }
                                 val decodeOpts = android.graphics.BitmapFactory.Options().apply {
@@ -343,7 +376,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 if (original != null) {
-                                    val radius = (appBgBlur * 20).toInt().coerceAtLeast(0)
+                                    val radius = if (isLiteMode) 0 else (appBgBlur * 20).toInt().coerceAtLeast(0)
                                     val processed = if (radius > 0) {
                                         com.example.util.FastBlur.blur(original, radius)
                                     } else {
@@ -375,9 +408,10 @@ class MainActivity : ComponentActivity() {
                 }
 
                 // Smooth fade-out / fade-in transition between loading, onboarding form, and main app
+                val stageCrossfadeMs = DevicePerformanceHelper.recommendedTransitionDurationMs(isLiteMode, 550)
                 Crossfade(
                     targetState = appStage,
-                    animationSpec = tween(durationMillis = 550),
+                    animationSpec = tween(durationMillis = stageCrossfadeMs),
                     label = "citra_app_stage_crossfade"
                 ) { stage ->
                     when (stage) {
@@ -945,11 +979,12 @@ class MainActivity : ComponentActivity() {
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
                         )
+                        val liteScrimBoost = if (isLiteMode && appBgBlur > 0f) (appBgBlur * 0.14f) else 0f
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .background(
-                                    Color.Black.copy(alpha = (1f - appBgBrightness).coerceIn(0.15f, 0.85f))
+                                    Color.Black.copy(alpha = (1f - appBgBrightness + liteScrimBoost).coerceIn(0.15f, 0.88f))
                                 )
                         )
                     }
@@ -1040,10 +1075,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
+                val settingsAnimInMs = DevicePerformanceHelper.recommendedTransitionDurationMs(isLiteMode, 180)
+                val settingsAnimOutMs = DevicePerformanceHelper.recommendedTransitionDurationMs(isLiteMode, 150)
                 AnimatedVisibility(
                     visible = showSettingsDialog,
-                    enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 14 },
-                    exit = fadeOut(tween(150)) + slideOutVertically(tween(180)) { it / 14 }
+                    enter = fadeIn(tween(settingsAnimInMs)) + slideInVertically(tween(settingsAnimInMs)) { it / 14 },
+                    exit = fadeOut(tween(settingsAnimOutMs)) + slideOutVertically(tween(settingsAnimOutMs)) { it / 14 }
                 ) {
                     SettingsScreen(
                         viewModel = viewModel,
@@ -1144,6 +1181,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        viewModel.refreshHardwarePerformanceState()
         AmbientBreakMusicManager.onAppForegrounded(this)
         ActiveAlarmManager.checkAndRestore(this)
         viewModel.preferencesManager.reloadReactiveTimerState()
@@ -1340,25 +1378,33 @@ private fun CitraTopOverflowMenuBox(
 
 @Composable
 fun CitraLoadingScreen(loadingText: String = "Carregando...") {
-    val infiniteTransition = rememberInfiniteTransition(label = "citra_loading_pulse")
-    val alpha by infiniteTransition.animateFloat(
-        initialValue = 0.45f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseAlpha"
-    )
-    val scale by infiniteTransition.animateFloat(
-        initialValue = 0.94f,
-        targetValue = 1.06f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(900, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulseScale"
-    )
+    val isLiteMode = LocalCitraLiteMode.current
+    val alpha: Float
+    val scale: Float
+    if (isLiteMode) {
+        alpha = 0.85f
+        scale = 1f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "citra_loading_pulse")
+        alpha = infiniteTransition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseAlpha"
+        ).value
+        scale = infiniteTransition.animateFloat(
+            initialValue = 0.94f,
+            targetValue = 1.06f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "pulseScale"
+        ).value
+    }
 
     Box(
         modifier = Modifier

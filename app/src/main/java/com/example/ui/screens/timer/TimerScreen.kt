@@ -58,6 +58,8 @@ import com.example.ui.PomodoroPhase
 import com.example.ui.components.AddCategoryDialog
 import com.example.ui.theme.RedAction
 import com.example.ui.tutorial.tutorialTarget
+import com.example.util.DevicePerformanceHelper
+import com.example.util.LocalCitraLiteMode
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -100,11 +102,12 @@ fun TimerScreen(
 
     val isRunning = pomodoroState.isRunning
     val isSessionActive = pomodoroState.isRunning || pomodoroState.isPaused
+    val isLiteMode = LocalCitraLiteMode.current
 
     // Smoothly expand the citrus dial when entering immersive full-screen focus mode
     val dialScale by animateFloatAsState(
         targetValue = if (isSessionActive) 1.12f else 1.0f,
-        animationSpec = tween(durationMillis = 450),
+        animationSpec = tween(durationMillis = DevicePerformanceHelper.recommendedTransitionDurationMs(isLiteMode, 450)),
         label = "citrusDialExpand"
     )
 
@@ -121,7 +124,7 @@ fun TimerScreen(
     }
     val animatedProgress by animateFloatAsState(
         targetValue = currentProgress,
-        animationSpec = tween(500),
+        animationSpec = tween(durationMillis = if (isLiteMode) 100 else 500),
         label = "citrusPomodoroProgress"
     )
 
@@ -142,40 +145,48 @@ fun TimerScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Os Citras permanecem visíveis durante TODA a fase de pausa (idle, pausada ou rodando) e na celebração
-        val showCitraBallsOrCelebration = !pomodoroState.isStopwatchMode &&
-            (pomodoroState.currentPhase == PomodoroPhase.BREAK || pendingCelebration != null)
-        val hasCitraBalls = citraTimerBallsJson.isNotBlank() && citraTimerBallsJson != "[]"
-        AnimatedVisibility(
-            visible = showCitraBallsOrCelebration && (hasCitraBalls || pendingCelebration != null),
-            enter = fadeIn(tween(350)),
-            exit = fadeOut(tween(280))
-        ) {
-            CitraPhysicsOverlay(
-                ballsJson = citraTimerBallsJson,
-                onBallsChanged = { viewModel.saveTimerCitraBallsJson(it) },
-                celebrationMode = pendingCelebration != null
-            )
+        // Os Citras permanecem visíveis durante TODA a fase de pausa (idle, pausada ou rodando) e na celebração (desativado no Modo Leve)
+        if (!isLiteMode) {
+            val showCitraBallsOrCelebration = !pomodoroState.isStopwatchMode &&
+                (pomodoroState.currentPhase == PomodoroPhase.BREAK || pendingCelebration != null)
+            val hasCitraBalls = citraTimerBallsJson.isNotBlank() && citraTimerBallsJson != "[]"
+            AnimatedVisibility(
+                visible = showCitraBallsOrCelebration && (hasCitraBalls || pendingCelebration != null),
+                enter = fadeIn(tween(350)),
+                exit = fadeOut(tween(280))
+            ) {
+                CitraPhysicsOverlay(
+                    ballsJson = citraTimerBallsJson,
+                    onBallsChanged = { viewModel.saveTimerCitraBallsJson(it) },
+                    celebrationMode = pendingCelebration != null
+                )
+            }
         }
 
         // Integrated celebratory view when a focus session finishes (dial collapses smoothly)
+        val celInMs = DevicePerformanceHelper.recommendedTransitionDurationMs(isLiteMode, 380)
+        val celOutMs = DevicePerformanceHelper.recommendedTransitionDurationMs(isLiteMode, 260)
         AnimatedVisibility(
             visible = pendingCelebration != null,
-            enter = fadeIn(tween(380)) + scaleIn(initialScale = 0.85f, animationSpec = tween(420)),
-            exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.92f, animationSpec = tween(260))
+            enter = fadeIn(tween(celInMs)) + scaleIn(initialScale = if (isLiteMode) 0.96f else 0.85f, animationSpec = tween(celInMs)),
+            exit = fadeOut(tween(celOutMs)) + scaleOut(targetScale = 0.92f, animationSpec = tween(celOutMs))
         ) {
             val celebration = pendingCelebration
             if (celebration != null) {
-                val pulse = rememberInfiniteTransition(label = "celebration_emoji_pulse")
-                val emojiScale by pulse.animateFloat(
-                    initialValue = 0.96f,
-                    targetValue = 1.12f,
-                    animationSpec = infiniteRepeatable(
-                        animation = tween(750),
-                        repeatMode = RepeatMode.Reverse
-                    ),
-                    label = "emoji_scale"
-                )
+                val emojiScale = if (isLiteMode) {
+                    1f
+                } else {
+                    val pulse = rememberInfiniteTransition(label = "celebration_emoji_pulse")
+                    pulse.animateFloat(
+                        initialValue = 0.96f,
+                        targetValue = 1.12f,
+                        animationSpec = infiniteRepeatable(
+                            animation = tween(750),
+                            repeatMode = RepeatMode.Reverse
+                        ),
+                        label = "emoji_scale"
+                    ).value
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -229,8 +240,8 @@ fun TimerScreen(
 
         AnimatedVisibility(
             visible = pendingCelebration == null,
-            enter = fadeIn(tween(350)) + scaleIn(initialScale = 0.94f, animationSpec = tween(350)),
-            exit = fadeOut(tween(260)) + scaleOut(targetScale = 0.90f, animationSpec = tween(260))
+            enter = fadeIn(tween(celInMs)) + scaleIn(initialScale = if (isLiteMode) 0.97f else 0.94f, animationSpec = tween(celInMs)),
+            exit = fadeOut(tween(celOutMs)) + scaleOut(targetScale = 0.90f, animationSpec = tween(celOutMs))
         ) {
             Column(
                 modifier = Modifier

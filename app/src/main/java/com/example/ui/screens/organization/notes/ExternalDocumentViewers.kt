@@ -653,8 +653,7 @@ fun ExternalPdfReaderScreen(
     val isDisposed = remember(note.externalUri) { AtomicBoolean(false) }
 
     val bitmapCache = remember(note.externalUri) {
-        val maxKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
-        val cacheSizeKb = (maxKb / 10).coerceIn(8 * 1024, 48 * 1024)
+        val cacheSizeKb = com.example.util.DevicePerformanceHelper.recommendedDocumentCacheKb(context, maxCapKb = 48 * 1024)
         object : LruCache<String, Bitmap>(cacheSizeKb) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
         }
@@ -835,8 +834,14 @@ fun ExternalPdfReaderScreen(
                     }
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val isLiteMode = com.example.util.LocalCitraLiteMode.current
                         val baseWidthPx = with(density) { (maxWidth - 24.dp).toPx().toInt().coerceAtLeast(480) }
-                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f)).toInt().coerceAtMost(2600)
+                        val maxPdfCap = if (isLiteMode) {
+                            if (renderBucket <= 100) com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX else 1080
+                        } else {
+                            2600
+                        }
+                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f)).toInt().coerceAtMost(maxPdfCap)
                         val displayWidthDp = (maxWidth - 24.dp)
 
                         LazyColumn(
@@ -1010,7 +1015,8 @@ private fun PdfPageCard(
     renderBucket: Int,
     displayWidthDp: androidx.compose.ui.unit.Dp
 ) {
-    val cacheKey = "${pageIndex}_$renderBucket"
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
+    val cacheKey = "${pageIndex}_${renderBucket}_${if (isLiteMode) "lite" else "full"}"
     var renderedBitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
 
     LaunchedEffect(renderer, cacheKey, targetWidthPx) {
@@ -1027,8 +1033,9 @@ private fun PdfPageCard(
                     renderer.openPage(pageIndex).use { page ->
                         val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
                         val w = targetWidthPx.coerceAtLeast(360)
-                        val h = (w * ratio).toInt().coerceIn(360, 3200)
-                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val h = (w * ratio).toInt().coerceIn(360, if (isLiteMode) 1440 else 3200)
+                        val cfg = if (isLiteMode) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                        val out = Bitmap.createBitmap(w, h, cfg)
                         out.eraseColor(AndroidColor.WHITE)
                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         if (!isDisposed.get()) {
@@ -2271,18 +2278,24 @@ private fun DocxReadOnlyBlockItem(
         }
 
         is DocxBlock.Image -> {
-            val decodedBitmap: ImageBitmap? = remember(block.mediaPath, block.bytes?.size) {
+            val isLiteModeDocx = com.example.util.LocalCitraLiteMode.current
+            val decodedBitmap: ImageBitmap? = remember(block.mediaPath, block.bytes?.size, isLiteModeDocx) {
                 block.bytes?.let { bytes ->
                     try {
+                        val maxDocxDim = if (isLiteModeDocx) {
+                            com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX
+                        } else {
+                            1440
+                        }
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                         var sample = 1
-                        while ((bounds.outWidth / sample) > 1440 || (bounds.outHeight / sample) > 1440) {
+                        while ((bounds.outWidth / sample) > maxDocxDim || (bounds.outHeight / sample) > maxDocxDim) {
                             sample *= 2
                         }
                         val opts = BitmapFactory.Options().apply {
                             inSampleSize = sample
-                            inPreferredConfig = Bitmap.Config.ARGB_8888
+                            inPreferredConfig = if (isLiteModeDocx) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
                         }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
                     } catch (_: Throwable) {
@@ -2458,8 +2471,7 @@ fun ExternalEbookReaderScreen(
     var isLoading by remember { mutableStateOf(true) }
 
     val bitmapCache = remember(note.externalUri) {
-        val maxKb = (Runtime.getRuntime().maxMemory() / 1024L).toInt()
-        val cacheSizeKb = (maxKb / 10).coerceIn(8 * 1024, 48 * 1024)
+        val cacheSizeKb = com.example.util.DevicePerformanceHelper.recommendedDocumentCacheKb(context, maxCapKb = 48 * 1024)
         object : LruCache<String, Bitmap>(cacheSizeKb) {
             override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount / 1024
         }
@@ -2642,8 +2654,14 @@ fun ExternalEbookReaderScreen(
                     }
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                        val isLiteMode = com.example.util.LocalCitraLiteMode.current
                         val baseWidthPx = with(density) { (maxWidth - 24.dp).toPx().toInt().coerceAtLeast(480) }
-                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f)).toInt().coerceAtMost(1800)
+                        val maxEbookCap = if (isLiteMode) {
+                            if (renderBucket <= 100) com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX else 1080
+                        } else {
+                            1800
+                        }
+                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f)).toInt().coerceAtMost(maxEbookCap)
                         val displayWidthDp = (maxWidth - 24.dp)
 
                         LazyColumn(
@@ -2808,7 +2826,8 @@ private fun EbookPageCard(
     renderBucket: Int,
     displayWidthDp: androidx.compose.ui.unit.Dp
 ) {
-    val cacheKey = "${pageIndex}_$renderBucket"
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
+    val cacheKey = "${pageIndex}_${renderBucket}_${if (isLiteMode) "lite" else "full"}"
     var renderedBitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
 
     LaunchedEffect(document, cacheKey, targetWidthPx) {
@@ -2818,7 +2837,8 @@ private fun EbookPageCard(
             return@LaunchedEffect
         }
         val bmp = withContext(Dispatchers.IO) {
-            EbookComicEngine.renderPageBitmap(document, pageIndex, targetWidthPx)?.also {
+            val cfg = if (isLiteMode) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+            EbookComicEngine.renderPageBitmap(document, pageIndex, targetWidthPx, cfg)?.also {
                 bitmapCache.put(cacheKey, it)
             }
         }

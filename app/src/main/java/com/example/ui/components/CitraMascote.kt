@@ -32,6 +32,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.util.LocalCitraLiteMode
 import kotlinx.coroutines.launch
 import kotlin.math.min
 
@@ -66,49 +67,58 @@ fun CitraMascote(
     jumpTrigger: Int = 0
 ) {
     val density = LocalDensity.current
+    val isLiteMode = LocalCitraLiteMode.current
 
-    // Smooth gaze interpolation (140ms)
+    // Smooth gaze interpolation (140ms; instant in Lite Mode)
+    val gazeDurationMs = if (isLiteMode) 0 else 140
     val smoothOlharX by animateFloatAsState(
         targetValue = olharX.coerceIn(-1f, 1f),
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = gazeDurationMs, easing = FastOutSlowInEasing),
         label = "mascotOlharX"
     )
     val smoothOlharY by animateFloatAsState(
         targetValue = olharY.coerceIn(-1f, 1f),
-        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        animationSpec = tween(durationMillis = gazeDurationMs, easing = FastOutSlowInEasing),
         label = "mascotOlharY"
     )
 
-    // Continuous 3.2s double-blink cycle & leaf sway
-    val infiniteTransition = rememberInfiniteTransition(label = "mascotIdle")
-    val blinkScale by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = keyframes {
-                durationMillis = 3200
-                1f at 0 using LinearEasing
-                1f at 1216 using LinearEasing       // 38%
-                0.08f at 1312 using FastOutSlowInEasing // 41%
-                1f at 1408 using FastOutSlowInEasing    // 44%
-                0.08f at 1536 using FastOutSlowInEasing // 48%
-                1f at 1664 using FastOutSlowInEasing    // 52%
-                1f at 3200 using LinearEasing
-            },
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "mascotBlink"
-    )
+    // Continuous 3.2s double-blink cycle & leaf sway (disabled in Lite Mode)
+    val blinkScale: Float
+    val leafSway: Float
+    if (isLiteMode) {
+        blinkScale = 1f
+        leafSway = 0f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "mascotIdle")
+        blinkScale = infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = keyframes {
+                    durationMillis = 3200
+                    1f at 0 using LinearEasing
+                    1f at 1216 using LinearEasing       // 38%
+                    0.08f at 1312 using FastOutSlowInEasing // 41%
+                    1f at 1408 using FastOutSlowInEasing    // 44%
+                    0.08f at 1536 using FastOutSlowInEasing // 48%
+                    1f at 1664 using FastOutSlowInEasing    // 52%
+                    1f at 3200 using LinearEasing
+                },
+                repeatMode = RepeatMode.Restart
+            ),
+            label = "mascotBlink"
+        ).value
 
-    val leafSway by infiniteTransition.animateFloat(
-        initialValue = -5f,
-        targetValue = 5f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "mascotLeafSway"
-    )
+        leafSway = infiniteTransition.animateFloat(
+            initialValue = -5f,
+            targetValue = 5f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "mascotLeafSway"
+        ).value
+    }
 
     // Micro-animations
     val nodOffsetYPx = remember { Animatable(0f) }

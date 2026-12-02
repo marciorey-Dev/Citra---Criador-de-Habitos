@@ -39,17 +39,22 @@ fun AlarmScreen(
         onDismiss()
     }
 
-    // Blinking animation for the 00:00 clock display
-    val infiniteTransition = rememberInfiniteTransition(label = "alarm_clock_blink")
-    val clockAlpha by infiniteTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 0.15f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 650, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "alarm_clock_alpha"
-    )
+    // Blinking animation for the 00:00 clock display (disabled in Lite Mode)
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
+    val clockAlpha = if (isLiteMode) {
+        1f
+    } else {
+        val infiniteTransition = rememberInfiniteTransition(label = "alarm_clock_blink")
+        infiniteTransition.animateFloat(
+            initialValue = 1f,
+            targetValue = 0.15f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 650, easing = LinearEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "alarm_clock_alpha"
+        ).value
+    }
 
     Box(
         modifier = modifier

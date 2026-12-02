@@ -25,40 +25,73 @@ object SoundEffectsManager {
     const val DEFAULT_NOTIFICATION_SOUND_ID = "sound_light_chime_1"
 
     val allSounds = listOf(
-        SoundItem("sound_analog_warm_2", "Analógico Suave 2 (Padrão Tarefa)", R.raw.sound_analog_warm_2, "tarefa"),
-        SoundItem("sound_analog_warm_4", "Analógico Suave 4 (Padrão Hábito)", R.raw.sound_analog_warm_4, "habito"),
-        SoundItem("sound_upbeat_4", "Recompensa Animada 4 (Padrão Arancia)", R.raw.sound_upbeat_4, "pomodoro"),
+        SoundItem("sound_analog_warm_2", "Analógico Suave (Padrão Tarefa)", R.raw.sound_analog_warm_2, "tarefa"),
+        SoundItem("sound_analog_warm_4", "Analógico Quente (Padrão Hábito)", R.raw.sound_analog_warm_4, "habito"),
+        SoundItem("sound_upbeat_4", "Recompensa Animada (Padrão Arancia)", R.raw.sound_upbeat_4, "pomodoro"),
         SoundItem("sound_conquistas_default", "Brilho Festivo (Padrão Conquistas)", R.raw.sound_conquistas_default, "conquistas"),
-        SoundItem("sound_light_chime_1", "Sino Leve e Arejado 1 (Padrão Alertas)", R.raw.sound_light_chime_1, "alerta"),
-
-        SoundItem("sound_tarefa_concluida_default", "Digital Satisfatório", R.raw.sound_tarefa_concluida_default),
+        SoundItem("sound_light_chime_1", "Sino Leve e Arejado (Padrão Alertas)", R.raw.sound_light_chime_1, "alerta"),
         SoundItem("sound_checkin_habito_default", "Digital Suave", R.raw.sound_checkin_habito_default),
-        SoundItem("sound_fundo_dyven_clade", "Música de Fundo Citra (Dyven Clade)", R.raw.sound_fundo_dyven_clade, "fundo"),
-        SoundItem("sound_analog_warm_1", "Analógico Suave 1", R.raw.sound_analog_warm_1),
-        SoundItem("sound_analog_warm_3", "Analógico Suave 3", R.raw.sound_analog_warm_3),
-
-        SoundItem("sound_celebration_1", "Celebração Radiante 1", R.raw.sound_celebration_1),
-        SoundItem("sound_celebration_2", "Celebração Radiante 2", R.raw.sound_celebration_2),
-        SoundItem("sound_celebration_3", "Celebração Radiante 3", R.raw.sound_celebration_3),
-
-        SoundItem("sound_deep_warm_1", "Ressonante Profundo 1", R.raw.sound_deep_warm_1),
-        SoundItem("sound_deep_warm_2", "Ressonante Profundo 2", R.raw.sound_deep_warm_2),
-        SoundItem("sound_deep_warm_3", "Ressonante Profundo 3", R.raw.sound_deep_warm_3),
-        SoundItem("sound_deep_warm_4", "Ressonante Profundo 4", R.raw.sound_deep_warm_4),
-
-        SoundItem("sound_light_chime_2", "Sino Leve e Arejado 2", R.raw.sound_light_chime_2),
-        SoundItem("sound_light_chime_3", "Sino Leve e Arejado 3", R.raw.sound_light_chime_3),
-        SoundItem("sound_light_chime_4", "Sino Leve e Arejado 4", R.raw.sound_light_chime_4),
-
-        SoundItem("sound_upbeat_1", "Recompensa Animada 1", R.raw.sound_upbeat_1),
-        SoundItem("sound_upbeat_2", "Recompensa Animada 2", R.raw.sound_upbeat_2),
-        SoundItem("sound_upbeat_3", "Recompensa Animada 3", R.raw.sound_upbeat_3)
+        SoundItem("sound_fundo_dyven_clade", "Música de Fundo Citra (Dyven Clade)", R.raw.sound_fundo_dyven_clade, "fundo")
     )
 
+    private val legacySoundRedirects: Map<String, String> = mapOf(
+        "sound_analog_warm_1" to DEFAULT_TASK_SOUND_ID,
+        "sound_analog_warm_3" to DEFAULT_TASK_SOUND_ID,
+        "sound_tarefa_concluida_default" to "sound_checkin_habito_default",
+        "sound_celebration_1" to DEFAULT_ACHIEVEMENT_SOUND_ID,
+        "sound_celebration_2" to DEFAULT_ACHIEVEMENT_SOUND_ID,
+        "sound_celebration_3" to DEFAULT_ACHIEVEMENT_SOUND_ID,
+        "sound_deep_warm_1" to DEFAULT_HABIT_SOUND_ID,
+        "sound_deep_warm_2" to DEFAULT_HABIT_SOUND_ID,
+        "sound_deep_warm_3" to DEFAULT_HABIT_SOUND_ID,
+        "sound_deep_warm_4" to DEFAULT_HABIT_SOUND_ID,
+        "sound_light_chime_2" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "sound_light_chime_3" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "sound_light_chime_4" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "sound_upbeat_1" to DEFAULT_POMODORO_SOUND_ID,
+        "sound_upbeat_2" to DEFAULT_POMODORO_SOUND_ID,
+        "sound_upbeat_3" to DEFAULT_POMODORO_SOUND_ID,
+        // Legacy display names
+        "analógico suave 1" to DEFAULT_TASK_SOUND_ID,
+        "analógico suave 2 (padrão tarefa)" to DEFAULT_TASK_SOUND_ID,
+        "analógico suave 3" to DEFAULT_TASK_SOUND_ID,
+        "analógico suave 4 (padrão hábito)" to DEFAULT_HABIT_SOUND_ID,
+        "digital satisfatório" to "sound_checkin_habito_default",
+        "celebração radiante 1" to DEFAULT_ACHIEVEMENT_SOUND_ID,
+        "celebração radiante 2" to DEFAULT_ACHIEVEMENT_SOUND_ID,
+        "celebração radiante 3" to DEFAULT_ACHIEVEMENT_SOUND_ID,
+        "ressonante profundo 1" to DEFAULT_HABIT_SOUND_ID,
+        "ressonante profundo 2" to DEFAULT_HABIT_SOUND_ID,
+        "ressonante profundo 3" to DEFAULT_HABIT_SOUND_ID,
+        "ressonante profundo 4" to DEFAULT_HABIT_SOUND_ID,
+        "sino leve e arejado 1 (padrão alertas)" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "sino leve e arejado 2" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "sino leve e arejado 3" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "sino leve e arejado 4" to DEFAULT_NOTIFICATION_SOUND_ID,
+        "recompensa animada 1" to DEFAULT_POMODORO_SOUND_ID,
+        "recompensa animada 2" to DEFAULT_POMODORO_SOUND_ID,
+        "recompensa animada 3" to DEFAULT_POMODORO_SOUND_ID,
+        "recompensa animada 4 (padrão arancia)" to DEFAULT_POMODORO_SOUND_ID
+    )
+
+    fun resolveCanonicalSoundId(
+        idOrUri: String,
+        fallbackId: String = DEFAULT_NOTIFICATION_SOUND_ID
+    ): String {
+        val trimmed = idOrUri.trim()
+        if (trimmed.isBlank()) return fallbackId
+        if (trimmed.startsWith("content://") || trimmed.startsWith("file://")) return trimmed
+        if (trimmed.equals("Personalizado", ignoreCase = true)) return fallbackId
+
+        allSounds.firstOrNull { it.id == trimmed }?.let { return it.id }
+        allSounds.firstOrNull { it.name.equals(trimmed, ignoreCase = true) }?.let { return it.id }
+        legacySoundRedirects[trimmed.lowercase()]?.let { return it }
+        return fallbackId
+    }
+
     fun getSoundById(id: String): SoundItem {
-        return allSounds.firstOrNull { it.id == id }
-            ?: allSounds.firstOrNull { it.name.equals(id, ignoreCase = true) }
-            ?: allSounds.first()
+        val canonicalId = resolveCanonicalSoundId(id, allSounds.first().id)
+        return allSounds.firstOrNull { it.id == canonicalId } ?: allSounds.first()
     }
 
     fun getSoundName(id: String): String {
@@ -128,23 +161,14 @@ object SoundEffectsManager {
         }
     }
 
-    /**
-     * Checks if the device is currently in Silent mode.
-     */
     fun isDeviceSilent(context: Context): Boolean {
         return getRingerMode(context) == android.media.AudioManager.RINGER_MODE_SILENT
     }
 
-    /**
-     * Checks if the device is currently in Vibrate mode.
-     */
     fun isDeviceVibrate(context: Context): Boolean {
         return getRingerMode(context) == android.media.AudioManager.RINGER_MODE_VIBRATE
     }
 
-    /**
-     * Checks if the device is currently in Silent or Vibrate mode.
-     */
     fun isDeviceSilentOrVibrate(context: Context): Boolean {
         val mode = getRingerMode(context)
         return mode == android.media.AudioManager.RINGER_MODE_SILENT || mode == android.media.AudioManager.RINGER_MODE_VIBRATE
@@ -210,7 +234,6 @@ object SoundEffectsManager {
             }
             activeAlarmPlayer = player
         } catch (_: Exception) {
-            // Fallback to bundled sound if custom URI failed
             try {
                 val fallbackRes = getSoundResId(DEFAULT_NOTIFICATION_SOUND_ID)
                 val usageAttr = if (overrideSilent) AudioAttributes.USAGE_ALARM else AudioAttributes.USAGE_NOTIFICATION
@@ -279,7 +302,6 @@ object SoundEffectsManager {
                 start()
             }
         } catch (_: Exception) {
-            // Fallback for bundled IDs
             try {
                 val resId = getSoundResId(soundIdOrUri)
                 previewPlayer = MediaPlayer.create(context, resId)?.apply {

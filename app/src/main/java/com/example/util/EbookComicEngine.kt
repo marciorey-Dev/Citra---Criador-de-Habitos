@@ -691,7 +691,8 @@ object EbookComicEngine {
     fun renderPageBitmap(
         document: EbookDocument,
         pageIndex: Int,
-        targetWidthPx: Int
+        targetWidthPx: Int,
+        preferredConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
     ): Bitmap? {
         val page = document.pages.getOrNull(pageIndex) ?: return null
         val safeWidth = targetWidthPx.coerceIn(180, 1800)
@@ -703,7 +704,8 @@ object EbookComicEngine {
                 pageNumber = pageIndex + 1,
                 totalPages = document.pages.size,
                 bookTitle = document.title,
-                targetWidthPx = safeWidth
+                targetWidthPx = safeWidth,
+                preferredConfig = preferredConfig
             )
         }
     }
@@ -715,6 +717,9 @@ object EbookComicEngine {
         targetWidthPx: Int = 320
     ): Bitmap? {
         if (pathOrUri.isNullOrBlank()) return null
+        val isLite = DevicePerformanceHelper.isLiteModeActive(context)
+        val effectiveWidth = if (isLite) minOf(targetWidthPx, 240) else targetWidthPx
+        val effectiveConfig = if (isLite) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         return try {
             val fallbackTitle = pathOrUri.substringAfterLast('/').substringBeforeLast('.').ifBlank { docType.label }
             val parsed = ExternalDocumentUriHelper.openInputStream(context, pathOrUri)?.use { stream ->
@@ -722,9 +727,9 @@ object EbookComicEngine {
             } ?: return null
 
             if (parsed.coverBytes != null) {
-                renderImagePageBitmap(parsed.coverBytes, targetWidthPx)
+                renderImagePageBitmap(parsed.coverBytes, effectiveWidth)
             } else {
-                renderPageBitmap(parsed, 0, targetWidthPx)
+                renderPageBitmap(parsed, 0, effectiveWidth, effectiveConfig)
             }
         } catch (_: Throwable) {
             null
@@ -760,10 +765,12 @@ object EbookComicEngine {
         pageNumber: Int,
         totalPages: Int,
         bookTitle: String,
-        targetWidthPx: Int
+        targetWidthPx: Int,
+        preferredConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
     ): Bitmap {
         val sheetHeight = (targetWidthPx * 1.414f).toInt().coerceAtLeast(targetWidthPx)
-        val bitmap = Bitmap.createBitmap(targetWidthPx, sheetHeight, Bitmap.Config.ARGB_8888)
+        val safeConfig = if (preferredConfig == Bitmap.Config.RGB_565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+        val bitmap = Bitmap.createBitmap(targetWidthPx, sheetHeight, safeConfig)
         val canvas = Canvas(bitmap)
         canvas.drawColor(AndroidColor.WHITE)
 

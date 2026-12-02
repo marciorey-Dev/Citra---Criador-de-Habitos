@@ -13,12 +13,15 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Snooze
+import androidx.compose.runtime.CompositionLocalProvider
 import com.example.MainActivity
 import com.example.notifications.ActiveAlarmData
 import com.example.notifications.ActiveAlarmManager
 import com.example.notifications.NotificationHelper
 import com.example.service.AlarmRingService
 import com.example.ui.theme.CitraTheme
+import com.example.util.DevicePerformanceHelper
+import com.example.util.LocalCitraLiteMode
 
 /**
  * Lightweight, dedicated lockscreen Activity launched by FullScreenIntent for:
@@ -41,25 +44,28 @@ class AlarmActivity : ComponentActivity() {
         parseIntent(intent)
 
         val isPomodoro = alarmData.type == NotificationHelper.TYPE_POMODORO
+        val isLite = DevicePerformanceHelper.isLiteModeActive(this)
         setContent {
-            CitraTheme(darkTheme = true) {
-                AlarmScreen(
-                    alarmData = alarmData,
-                    clockText = "00:00",
-                    subtitleText = messageText,
-                    secondaryActionLabel = if (isPomodoro) "Abrir Pausa" else "Adiar 10 minutos",
-                    secondaryActionIcon = if (isPomodoro) Icons.Default.PlayArrow else Icons.Default.Snooze,
-                    onDismiss = {
-                        dismissAlarm()
-                    },
-                    onSnooze = {
-                        if (isPomodoro) {
-                            openTimerInMainApp()
-                        } else {
-                            snoozeTaskAlarm()
+            CompositionLocalProvider(LocalCitraLiteMode provides isLite) {
+                CitraTheme(darkTheme = true) {
+                    AlarmScreen(
+                        alarmData = alarmData,
+                        clockText = "00:00",
+                        subtitleText = messageText,
+                        secondaryActionLabel = if (isPomodoro) "Abrir Pausa" else "Adiar 10 minutos",
+                        secondaryActionIcon = if (isPomodoro) Icons.Default.PlayArrow else Icons.Default.Snooze,
+                        onDismiss = {
+                            dismissAlarm()
+                        },
+                        onSnooze = {
+                            if (isPomodoro) {
+                                openTimerInMainApp()
+                            } else {
+                                snoozeTaskAlarm()
+                            }
                         }
-                    }
-                )
+                    )
+                }
             }
         }
     }

@@ -606,6 +606,8 @@ object MediaStorageHelper {
         preferredConfig: Bitmap.Config = Bitmap.Config.RGB_565
     ): Bitmap? {
         if (source.isBlank()) return null
+        val effectiveMaxDim = DevicePerformanceHelper.recommendedBitmapMaxDimension(context, maxDimensionPx)
+        val effectiveConfig = DevicePerformanceHelper.recommendedBitmapConfig(context, preferredConfig)
         return try {
             val boundsOpts = android.graphics.BitmapFactory.Options().apply {
                 inJustDecodeBounds = true
@@ -618,13 +620,13 @@ object MediaStorageHelper {
             var sampleSize = 1
             if (outW > 0 && outH > 0) {
                 val longest = maxOf(outW, outH)
-                while (longest / sampleSize > maxDimensionPx) {
+                while (longest / sampleSize > effectiveMaxDim) {
                     sampleSize *= 2
                 }
             }
             val decodeOpts = android.graphics.BitmapFactory.Options().apply {
                 inSampleSize = sampleSize
-                inPreferredConfig = preferredConfig
+                inPreferredConfig = effectiveConfig
             }
             openInputStream(context, source)?.use { stream ->
                 android.graphics.BitmapFactory.decodeStream(stream, null, decodeOpts)

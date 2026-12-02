@@ -26,6 +26,10 @@ fun Modifier.squashBounce(
     pressedScale: Float = 0.93f,
     enableHaptic: Boolean = true
 ): Modifier = composed {
+    val isLiteMode = LocalCitraLiteMode.current
+    if (isLiteMode) {
+        return@composed this
+    }
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val hapticFeedback = LocalHapticFeedback.current
@@ -55,7 +59,7 @@ fun Modifier.squashBounce(
 }
 
 /**
- * Clickable wrapper that also triggers the squash bounce effect.
+ * Clickable wrapper that also triggers the squash bounce effect (instant click in Lite Mode).
  */
 fun Modifier.squashBounceClickable(
     enabled: Boolean = true,
@@ -63,6 +67,7 @@ fun Modifier.squashBounceClickable(
     enableHaptic: Boolean = true,
     onClick: () -> Unit
 ): Modifier = composed {
+    val isLiteMode = LocalCitraLiteMode.current
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val hapticFeedback = LocalHapticFeedback.current
@@ -73,6 +78,15 @@ fun Modifier.squashBounceClickable(
                 hapticFeedback.performHapticFeedback(HapticFeedbackType.LongPress)
             } catch (_: Throwable) {}
         }
+    }
+
+    if (isLiteMode) {
+        return@composed this.clickable(
+            interactionSource = interactionSource,
+            indication = null,
+            enabled = enabled,
+            onClick = onClick
+        )
     }
 
     val scale by animateFloatAsState(

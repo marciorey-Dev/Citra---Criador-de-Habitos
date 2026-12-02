@@ -1485,7 +1485,8 @@ private fun AudioBlockPlayer(
     }
 
     val accent = MaterialTheme.colorScheme.primary
-    val eqPulse = if (isPlayingThis) {
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
+    val eqPulse = if (isPlayingThis && !isLiteMode) {
         val infiniteTransition = rememberInfiniteTransition(label = "audio_eq")
         infiniteTransition.animateFloat(
             initialValue = 0.35f,

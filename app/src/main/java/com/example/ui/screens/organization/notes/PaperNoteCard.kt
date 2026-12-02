@@ -355,7 +355,7 @@ object PaperNotePalette {
  */
 @Composable
 fun rememberSelectionWobbleAngle(isSelectionMode: Boolean, isSelected: Boolean): Float {
-    if (!isSelectionMode || isSelected) return 0f
+    if (!isSelectionMode || isSelected || com.example.util.LocalCitraLiteMode.current) return 0f
     val infiniteTransition = rememberInfiniteTransition(label = "note_wobble")
     val angle by infiniteTransition.animateFloat(
         initialValue = -1.1f,

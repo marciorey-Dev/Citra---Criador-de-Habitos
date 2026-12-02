@@ -24,6 +24,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.local.PreferencesManager
 import com.example.data.model.Note
 import com.example.data.model.NoteDocumentType
+import com.example.util.LocalCitraLiteMode
 import com.example.data.model.resolvedDocumentType
 import com.example.ui.MainViewModel
 import com.example.ui.screens.organization.notes.ExternalDocxReaderScreen
@@ -70,17 +72,20 @@ class ExternalReaderActivity : ComponentActivity() {
         setContent {
             val isDarkSetting by prefsManager.themeMode.collectAsState()
             val themeAccent by prefsManager.themeAccent.collectAsState()
+            val isLiteMode by prefsManager.isLiteModeActive.collectAsState()
             val effectiveDark = isDarkSetting ?: isSystemInDarkTheme()
 
-            CitraTheme(darkTheme = effectiveDark, accent = themeAccent) {
-                IsolatedExternalReaderHost(
-                    uri = targetUri,
-                    mimeHint = targetMimeType,
-                    onClose = { finish() },
-                    onHandoffToMain = { uri, mime, action ->
-                        handoffToMainActivity(uri, mime, action)
-                    }
-                )
+            CompositionLocalProvider(LocalCitraLiteMode provides isLiteMode) {
+                CitraTheme(darkTheme = effectiveDark, accent = themeAccent) {
+                    IsolatedExternalReaderHost(
+                        uri = targetUri,
+                        mimeHint = targetMimeType,
+                        onClose = { finish() },
+                        onHandoffToMain = { uri, mime, action ->
+                            handoffToMainActivity(uri, mime, action)
+                        }
+                    )
+                }
             }
         }
     }
