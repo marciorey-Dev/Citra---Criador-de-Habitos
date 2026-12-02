@@ -628,6 +628,9 @@ fun VisualBlockItem(
         }
 
         is CodeBlock -> {
+            val codeVisualTransformation = remember(block.language) {
+                com.example.util.CodeHighlightVisualTransformation(block.language)
+            }
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = Color(0xFF0F172A),
@@ -641,16 +644,41 @@ fun VisualBlockItem(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = Color(0xFF1E293B),
-                            modifier = if (!isReadOnly) Modifier.clickable { showLangPicker = true } else Modifier
-                        ) {
-                            Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(block.language.uppercase(), color = Color(0xFF38BDF8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                if (!isReadOnly) {
-                                    Spacer(modifier = Modifier.width(3.dp))
-                                    Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(14.dp))
+                        Box {
+                            Surface(
+                                shape = RoundedCornerShape(6.dp),
+                                color = Color(0xFF1E293B),
+                                modifier = if (!isReadOnly) Modifier.clickable { showLangPicker = true } else Modifier
+                            ) {
+                                Row(modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Text(block.language.uppercase(), color = Color(0xFF38BDF8), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                    if (!isReadOnly) {
+                                        Spacer(modifier = Modifier.width(3.dp))
+                                        Icon(Icons.Default.ArrowDropDown, contentDescription = null, tint = Color(0xFF38BDF8), modifier = Modifier.size(14.dp))
+                                    }
+                                }
+                            }
+                            if (!isReadOnly) {
+                                DropdownMenu(
+                                    expanded = showLangPicker,
+                                    onDismissRequest = { showLangPicker = false },
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                                ) {
+                                    CodeHighlighter.supportedLanguages.forEach { lang ->
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = lang.uppercase(),
+                                                    fontWeight = if (lang.equals(block.language, ignoreCase = true)) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (lang.equals(block.language, ignoreCase = true)) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            },
+                                            onClick = {
+                                                showLangPicker = false
+                                                onUpdate(block.copy(language = lang))
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -720,8 +748,10 @@ fun VisualBlockItem(
                             },
                             textStyle = MaterialTheme.typography.bodySmall.copy(
                                 fontFamily = FontFamily.Monospace,
-                                color = Color(0xFFF8FAFC)
+                                color = Color(0xFFF8FAFC),
+                                lineHeight = 18.sp
                             ),
+                            visualTransformation = codeVisualTransformation,
                             cursorBrush = SolidColor(Color(0xFF38BDF8)),
                             modifier = Modifier
                                 .fillMaxWidth()

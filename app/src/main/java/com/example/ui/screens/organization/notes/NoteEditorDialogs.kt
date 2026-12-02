@@ -128,10 +128,7 @@ fun FullScreenBlockDialog(
         }
     }
 
-    val supportedLanguages = listOf(
-        "kotlin", "java", "python", "javascript", "typescript",
-        "html", "css", "sql", "json", "c++", "c", "c#", "rust", "swift", "go", "bash", "markdown"
-    )
+    val supportedLanguages = CodeHighlighter.supportedLanguages
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -296,6 +293,9 @@ fun FullScreenBlockDialog(
                 if (block is CodeBlock) {
                     val codeScrollState = rememberScrollState()
                     val codeFocusRequester = remember { FocusRequester() }
+                    val codeVisualTransformation = remember(selectedLang) {
+                        com.example.util.CodeHighlightVisualTransformation(selectedLang)
+                    }
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -311,6 +311,7 @@ fun FullScreenBlockDialog(
                                 color = Color(0xFFF8FAFC),
                                 lineHeight = 22.sp
                             ),
+                            visualTransformation = codeVisualTransformation,
                             colors = OutlinedTextFieldDefaults.colors(
                                 focusedBorderColor = Color(0xFF334155),
                                 unfocusedBorderColor = Color(0xFF1E293B)

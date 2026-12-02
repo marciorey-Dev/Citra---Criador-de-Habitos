@@ -445,7 +445,7 @@ private fun CodeBlockView(code: String, language: String) {
                     .horizontalScroll(rememberScrollState())
             ) {
                 Text(
-                    text = code,
+                    text = com.example.util.CodeHighlighter.highlight(code, language),
                     fontFamily = FontFamily.Monospace,
                     fontSize = 12.sp,
                     color = Color(0xFFF1F5F9),
