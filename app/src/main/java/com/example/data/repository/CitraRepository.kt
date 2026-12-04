@@ -59,8 +59,11 @@ class CitraRepository(
     }
 
     suspend fun updateTask(task: Task) {
+        taskDao.updateTask(task)
         val synced = com.example.calendar.CalendarContractSyncEngine.upsertTaskEvent(context, task, preferencesManager)
-        taskDao.updateTask(synced)
+        if (synced != task) {
+            taskDao.updateTask(synced)
+        }
         if (synced.isCompleted) {
             checkTaskAchievements()
         }

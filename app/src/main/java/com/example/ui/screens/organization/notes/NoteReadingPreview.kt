@@ -64,7 +64,8 @@ object NotePreviewParser {
     fun parseElements(content: String, maxElements: Int = 5): List<NotePreviewElement> {
         if (content.isBlank() || maxElements <= 0) return emptyList()
 
-        val cleanedContent = FinanceNoteMarkdownEngine.stripFinanceMarkers(content)
+        val snippetInput = if (content.length > 1_800) content.substring(0, 1_800) else content
+        val cleanedContent = FinanceNoteMarkdownEngine.stripFinanceMarkers(snippetInput)
         val lines = cleanedContent.lines()
         val result = mutableListOf<NotePreviewElement>()
 

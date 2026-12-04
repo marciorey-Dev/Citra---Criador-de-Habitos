@@ -118,14 +118,34 @@ private fun categoryIconFor(category: String): ImageVector {
     }
 }
 
+private enum class NotesCollectionMode {
+    ACTIVE,
+    TRASH,
+    ARCHIVED
+}
+
+private val shortNoteDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM", Locale.getDefault())
+}
+
+private val detailNoteDateFormatter = object : ThreadLocal<SimpleDateFormat>() {
+    override fun initialValue(): SimpleDateFormat = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault())
+}
+
+private val firstImageMarkdownRegex = Regex("!\\[(?!audio:)(.*?)\\]\\((.*?)\\)")
+
 @Composable
 private fun extractFirstImageUri(note: Note): String? {
-    return remember(note.content) {
-        val match = Regex("!\\[(?!audio:)(.*?)\\]\\((.*?)\\)").find(note.content)
-        match?.groupValues?.getOrNull(2)?.trim()?.takeIf { url ->
-            url.isNotBlank() &&
-                !url.startsWith("http://", ignoreCase = true) &&
-                !url.startsWith("https://", ignoreCase = true)
+    return remember(note.id, note.isExternalDocument, note.content) {
+        if (note.isExternalDocument || !note.content.contains("![")) {
+            null
+        } else {
+            val match = firstImageMarkdownRegex.find(note.content)
+            match?.groupValues?.getOrNull(2)?.trim()?.takeIf { url ->
+                url.isNotBlank() &&
+                    !url.startsWith("http://", ignoreCase = true) &&
+                    !url.startsWith("https://", ignoreCase = true)
+            }
         }
     }
 }
@@ -164,14 +184,16 @@ fun NotesSubTab(
     var showSpeedDialFinanceDialog by remember { mutableStateOf(false) }
     var recentPickerDocType by remember { mutableStateOf<NoteDocumentType?>(null) }
     var noteToDelete by remember { mutableStateOf<Note?>(null) }
+    var noteToPermanentlyDelete by remember { mutableStateOf<Note?>(null) }
     var noteForSubmenu by remember { mutableStateOf<Note?>(null) }
-    var showTrashDialog by remember { mutableStateOf(false) }
-    var showArchivedDialog by remember { mutableStateOf(false) }
+    var collectionMode by remember { mutableStateOf(NotesCollectionMode.ACTIVE) }
+    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
 
     // Multi-selection state
     var selectedNoteIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     val isSelectionMode = selectedNoteIds.isNotEmpty()
     var showBatchDeleteConfirm by remember { mutableStateOf(false) }
+    var showBatchPermanentDeleteConfirm by remember { mutableStateOf(false) }
     var showBatchColorDialog by remember { mutableStateOf(false) }
     var showBatchCategoryDialog by remember { mutableStateOf(false) }
     var showBatchExportDialog by remember { mutableStateOf(false) }
@@ -184,6 +206,14 @@ fun NotesSubTab(
     var showSortMenu by remember { mutableStateOf(false) }
     val expandedCategoryStacks = remember { mutableStateMapOf<String, Boolean>() }
 
+    val activeModeSourceNotes = remember(collectionMode, notes, trashNotes, archivedNotes) {
+        when (collectionMode) {
+            NotesCollectionMode.ACTIVE -> notes.filter { it.isReadyForMainList() }
+            NotesCollectionMode.TRASH -> trashNotes
+            NotesCollectionMode.ARCHIVED -> archivedNotes
+        }
+    }
+
     val toggleNoteSelection: (Note) -> Unit = { target ->
         isCreateMenuExpanded = false
         selectedNoteIds = if (target.id in selectedNoteIds) {
@@ -193,8 +223,8 @@ fun NotesSubTab(
         }
     }
 
-    LaunchedEffect(notes) {
-        val activeIds = notes.filter { it.isReadyForMainList() }.map { it.id }.toSet()
+    LaunchedEffect(activeModeSourceNotes) {
+        val activeIds = activeModeSourceNotes.map { it.id }.toSet()
         if (selectedNoteIds.any { it !in activeIds }) {
             selectedNoteIds = selectedNoteIds.intersect(activeIds)
         }
@@ -347,14 +377,18 @@ fun NotesSubTab(
     // Respond to top 3-dots menu Trash / Archived triggers
     LaunchedEffect(openTrashTrigger) {
         if (openTrashTrigger) {
-            showTrashDialog = true
+            collectionMode = NotesCollectionMode.TRASH
+            selectedNoteIds = emptySet()
+            isCreateMenuExpanded = false
             viewModel.resetOpenNotesTrashTrigger()
         }
     }
 
     LaunchedEffect(openArchivedTrigger) {
         if (openArchivedTrigger) {
-            showArchivedDialog = true
+            collectionMode = NotesCollectionMode.ARCHIVED
+            selectedNoteIds = emptySet()
+            isCreateMenuExpanded = false
             viewModel.resetOpenArchivedNotesTrigger()
         }
     }
@@ -403,25 +437,25 @@ fun NotesSubTab(
         }
     }
 
-    // Filter notes by ready state, document type (PDF/DOCX/All), category, and search query
-    val filteredNotes = remember(notes, searchQuery, selectedCategoryFilter, selectedDocFilter) {
-        val readyAndCategory = notes.filter { note ->
-            val isReady = note.isReadyForMainList()
+    // Filter notes by active collection mode (Active / Trash / Archived), document type, category, and search query
+    val filteredNotes = remember(activeModeSourceNotes, searchQuery, selectedCategoryFilter, selectedDocFilter) {
+        val q = searchQuery.trim()
+        val categoryAndSearch = activeModeSourceNotes.filter { note ->
             val matchesCategory = (selectedCategoryFilter == "Todas" || note.category.equals(selectedCategoryFilter, ignoreCase = true))
-            val matchesSearch = if (searchQuery.isBlank()) true else {
-                note.title.contains(searchQuery, ignoreCase = true) ||
-                    note.content.contains(searchQuery, ignoreCase = true) ||
-                    note.category.contains(searchQuery, ignoreCase = true) ||
-                    (note.externalUri?.contains(searchQuery, ignoreCase = true) == true)
+            val matchesSearch = if (q.isEmpty()) true else {
+                note.title.contains(q, ignoreCase = true) ||
+                    note.content.contains(q, ignoreCase = true) ||
+                    note.category.contains(q, ignoreCase = true) ||
+                    (note.externalUri?.contains(q, ignoreCase = true) == true)
             }
-            isReady && matchesCategory && matchesSearch
+            matchesCategory && matchesSearch
         }
-        filterNotesByDocumentType(readyAndCategory, selectedDocFilter)
+        filterNotesByDocumentType(categoryAndSearch, selectedDocFilter)
     }
 
-    val selectedNotes = remember(notes, selectedNoteIds) {
+    val selectedNotes = remember(activeModeSourceNotes, selectedNoteIds) {
         if (selectedNoteIds.isEmpty()) emptyList()
-        else notes.filter { it.id in selectedNoteIds }
+        else activeModeSourceNotes.filter { it.id in selectedNoteIds }
     }
 
     // Sorted notes: Pinned notes ALWAYS stay at top, combined with primary sort + secondary asc/desc
@@ -445,6 +479,11 @@ fun NotesSubTab(
     val pomodoroState by viewModel.pomodoroState.collectAsState()
     val isEditingNote = isCreatingNew || activeNoteToEdit != null
     val isFullScreenOverlayOpen = isEditingNote || activePdfToRead != null || activeDocxToRead != null || activeEbookToRead != null
+
+    BackHandler(enabled = collectionMode != NotesCollectionMode.ACTIVE && !isSelectionMode && !isCreateMenuExpanded && !isFullScreenOverlayOpen) {
+        collectionMode = NotesCollectionMode.ACTIVE
+        selectedNoteIds = emptySet()
+    }
 
     LaunchedEffect(isFullScreenOverlayOpen) {
         viewModel.setNoteEditorOpen(isFullScreenOverlayOpen)
@@ -919,8 +958,134 @@ fun NotesSubTab(
                 .padding(bottom = 6.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            if (collectionMode != NotesCollectionMode.ACTIVE) {
+                val isTrashMode = collectionMode == NotesCollectionMode.TRASH
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = if (isTrashMode) {
+                        MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f)
+                    },
+                    border = androidx.compose.foundation.BorderStroke(
+                        width = 1.dp,
+                        color = if (isTrashMode) {
+                            MaterialTheme.colorScheme.error.copy(alpha = 0.3f)
+                        } else {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.3f)
+                        }
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag(if (isTrashMode) "notes_trash_mode_banner" else "notes_archived_mode_banner")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = if (isTrashMode) Icons.Default.DeleteSweep else Icons.Default.Archive,
+                                    contentDescription = null,
+                                    tint = if (isTrashMode) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                                Column {
+                                    Text(
+                                        text = if (isTrashMode) {
+                                            "Lixeira (${trashNotes.size})"
+                                        } else {
+                                            "Notas Arquivadas (${archivedNotes.size})"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = if (isTrashMode) {
+                                            "Disponíveis por 30 dias. Toque para restaurar ou excluir de vez."
+                                        } else {
+                                            "Notas arquivadas ficam ocultas da lista principal, mas abrem normalmente por aqui."
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+
+                            FilledTonalButton(
+                                onClick = {
+                                    collectionMode = NotesCollectionMode.ACTIVE
+                                    selectedNoteIds = emptySet()
+                                },
+                                shape = CircleShape,
+                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("notes_exit_mode_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.ArrowBack,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Notas", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                            }
+                        }
+
+                        if (isTrashMode && trashNotes.isNotEmpty()) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedButton(
+                                    onClick = { viewModel.restoreAllTrashedNotes() },
+                                    shape = RoundedCornerShape(12.dp),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("trash_restore_all_btn")
+                                ) {
+                                    Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Restaurar todas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                                Button(
+                                    onClick = { showEmptyTrashConfirm = true },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = MaterialTheme.colorScheme.error,
+                                        contentColor = Color.White
+                                    ),
+                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("trash_empty_btn")
+                                ) {
+                                    Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text("Esvaziar lixeira", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             // 1. Scrollable Category & Document Type Tabs (Pill Chips)
-            val readyNotes = remember(notes) { notes.filter { it.isReadyForMainList() } }
+            val readyNotes = activeModeSourceNotes
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1251,25 +1416,61 @@ fun NotesSubTab(
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(
-                    imageVector = Icons.Default.NoteAlt,
+                    imageVector = when (collectionMode) {
+                        NotesCollectionMode.TRASH -> Icons.Default.DeleteSweep
+                        NotesCollectionMode.ARCHIVED -> Icons.Default.Archive
+                        NotesCollectionMode.ACTIVE -> Icons.Default.NoteAlt
+                    },
                     contentDescription = null,
                     modifier = Modifier.size(48.dp),
-                    tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    tint = if (collectionMode == NotesCollectionMode.TRASH) {
+                        MaterialTheme.colorScheme.error.copy(alpha = 0.6f)
+                    } else {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+                    }
                 )
                 Spacer(modifier = Modifier.height(10.dp))
                 Text(
-                    text = if (searchQuery.isNotEmpty()) "Nenhuma anotação nesta busca." else "Nenhuma anotação nesta pasta.",
+                    text = when {
+                        searchQuery.isNotEmpty() -> "Nenhuma anotação nesta busca."
+                        collectionMode == NotesCollectionMode.TRASH -> "A lixeira está vazia."
+                        collectionMode == NotesCollectionMode.ARCHIVED -> "Nenhuma nota arquivada."
+                        else -> "Nenhuma anotação nesta pasta."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "Toque no '+' ou em Rascunho Rápido para começar.",
+                    text = when (collectionMode) {
+                        NotesCollectionMode.TRASH -> "Anotações apagadas ficam aqui por 30 dias antes da exclusão definitiva."
+                        NotesCollectionMode.ARCHIVED -> "Use o menu da nota para arquivar ou desarquivar itens."
+                        NotesCollectionMode.ACTIVE -> "Toque no '+' ou em Rascunho Rápido para começar."
+                    },
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.outline
+                    color = MaterialTheme.colorScheme.outline,
+                    textAlign = TextAlign.Center
                 )
             }
+        }
+    }
+
+    val handleNoteClick: (Note) -> Unit = { note ->
+        if (isSelectionMode) {
+            toggleNoteSelection(note)
+        } else if (collectionMode == NotesCollectionMode.TRASH) {
+            noteForSubmenu = note
+        } else {
+            openNoteItem(note)
+        }
+    }
+
+    val handleNoteDelete: (Note) -> Unit = { note ->
+        if (collectionMode == NotesCollectionMode.TRASH) {
+            noteToPermanentlyDelete = note
+        } else {
+            noteToDelete = note
         }
     }
 
@@ -1288,33 +1489,30 @@ fun NotesSubTab(
                         .fillMaxSize()
                         .testTag("notes_grid")
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "notes_header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
                         topBarHeaderItem()
                     }
                     if (sortedNotes.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "notes_empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                             emptyNotesItem()
                         }
                     } else {
-                        items(sortedNotes, key = { it.id }) { note ->
+                        items(sortedNotes, key = { it.id }, contentType = { "square_note" }) { note ->
                             val selected = note.id in selectedNoteIds
                             SquareNoteCard(
                                 note = note,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = selected,
-                                onClick = {
-                                    if (isSelectionMode) toggleNoteSelection(note) else openNoteItem(note)
-                                },
+                                onClick = { handleNoteClick(note) },
                                 onLongClick = { toggleNoteSelection(note) },
                                 onMoreClick = { noteForSubmenu = note },
                                 onTogglePin = { viewModel.togglePinNote(note) },
-                                onDelete = { noteToDelete = note }
+                                onDelete = { handleNoteDelete(note) }
                             )
                         }
                     }
-                    // Quick Draft Tile (Card 6 from HTML)
-                    if (!isSelectionMode) {
-                        item {
+                    if (!isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE) {
+                        item(key = "quick_draft_tile", contentType = "quick_draft") {
                             QuickDraftTile(
                                 onClick = { showTemplatesMenu = true }
                             )
@@ -1332,32 +1530,30 @@ fun NotesSubTab(
                         .fillMaxSize()
                         .testTag("notes_grid_small")
                 ) {
-                    item(span = { GridItemSpan(maxLineSpan) }) {
+                    item(key = "notes_header", contentType = "header", span = { GridItemSpan(maxLineSpan) }) {
                         topBarHeaderItem()
                     }
                     if (sortedNotes.isEmpty()) {
-                        item(span = { GridItemSpan(maxLineSpan) }) {
+                        item(key = "notes_empty", contentType = "empty", span = { GridItemSpan(maxLineSpan) }) {
                             emptyNotesItem()
                         }
                     } else {
-                        items(sortedNotes, key = { it.id }) { note ->
+                        items(sortedNotes, key = { it.id }, contentType = { "small_note" }) { note ->
                             val selected = note.id in selectedNoteIds
                             SmallSquareNoteCard(
                                 note = note,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = selected,
-                                onClick = {
-                                    if (isSelectionMode) toggleNoteSelection(note) else openNoteItem(note)
-                                },
+                                onClick = { handleNoteClick(note) },
                                 onLongClick = { toggleNoteSelection(note) },
                                 onMoreClick = { noteForSubmenu = note },
                                 onTogglePin = { viewModel.togglePinNote(note) },
-                                onDelete = { noteToDelete = note }
+                                onDelete = { handleNoteDelete(note) }
                             )
                         }
                     }
-                    if (!isSelectionMode) {
-                        item {
+                    if (!isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE) {
+                        item(key = "quick_draft_tile", contentType = "quick_draft") {
                             QuickDraftTile(
                                 onClick = { showTemplatesMenu = true }
                             )
@@ -1373,32 +1569,30 @@ fun NotesSubTab(
                         .fillMaxSize()
                         .testTag("notes_simple_list")
                 ) {
-                    item {
+                    item(key = "notes_header", contentType = "header") {
                         topBarHeaderItem()
                     }
                     if (sortedNotes.isEmpty()) {
-                        item {
+                        item(key = "notes_empty", contentType = "empty") {
                             emptyNotesItem()
                         }
                     } else {
-                        items(sortedNotes, key = { it.id }) { note ->
+                        items(sortedNotes, key = { it.id }, contentType = { "list_note" }) { note ->
                             val selected = note.id in selectedNoteIds
                             ListNoteCard(
                                 note = note,
                                 isSelectionMode = isSelectionMode,
                                 isSelected = selected,
-                                onClick = {
-                                    if (isSelectionMode) toggleNoteSelection(note) else openNoteItem(note)
-                                },
+                                onClick = { handleNoteClick(note) },
                                 onLongClick = { toggleNoteSelection(note) },
                                 onMoreClick = { noteForSubmenu = note },
                                 onTogglePin = { viewModel.togglePinNote(note) },
-                                onDelete = { noteToDelete = note }
+                                onDelete = { handleNoteDelete(note) }
                             )
                         }
                     }
-                    if (!isSelectionMode) {
-                        item {
+                    if (!isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE) {
+                        item(key = "quick_draft_tile", contentType = "quick_draft") {
                             QuickDraftTile(
                                 onClick = { showTemplatesMenu = true }
                             )
@@ -1414,15 +1608,15 @@ fun NotesSubTab(
                         .fillMaxSize()
                         .testTag("notes_stacked_list")
                 ) {
-                    item {
+                    item(key = "notes_header", contentType = "header") {
                         topBarHeaderItem()
                     }
                     if (sortedNotes.isEmpty()) {
-                        item {
+                        item(key = "notes_empty", contentType = "empty") {
                             emptyNotesItem()
                         }
                     } else {
-                        item(key = "stacks_summary_bar") {
+                        item(key = "stacks_summary_bar", contentType = "stacks_summary") {
                             val allExpanded = groupedCategoryNotes.isNotEmpty() &&
                                 groupedCategoryNotes.all { expandedCategoryStacks[it.categoryName.lowercase()] == true }
                             Row(
@@ -1487,7 +1681,7 @@ fun NotesSubTab(
                             }
                         }
 
-                        items(groupedCategoryNotes, key = { it.categoryName.lowercase() }) { group ->
+                        items(groupedCategoryNotes, key = { it.categoryName.lowercase() }, contentType = { "category_stack" }) { group ->
                             val stackKey = group.categoryName.lowercase()
                             CategoryNoteStack(
                                 categoryName = group.categoryName,
@@ -1496,20 +1690,18 @@ fun NotesSubTab(
                                 onToggleExpand = {
                                     expandedCategoryStacks[stackKey] = !(expandedCategoryStacks[stackKey] ?: false)
                                 },
-                                onNoteClick = { note ->
-                                    if (isSelectionMode) toggleNoteSelection(note) else openNoteItem(note)
-                                },
+                                onNoteClick = { note -> handleNoteClick(note) },
                                 onNoteLongClick = { note -> toggleNoteSelection(note) },
                                 onNoteMoreClick = { note -> noteForSubmenu = note },
                                 onTogglePin = { viewModel.togglePinNote(it) },
-                                onDeleteNote = { noteToDelete = it },
+                                onDeleteNote = { note -> handleNoteDelete(note) },
                                 isSelectionMode = isSelectionMode,
                                 selectedNoteIds = selectedNoteIds
                             )
                         }
                     }
-                    if (!isSelectionMode) {
-                        item {
+                    if (!isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE) {
+                        item(key = "quick_draft_tile", contentType = "quick_draft") {
                             QuickDraftTile(
                                 onClick = { showTemplatesMenu = true }
                             )
@@ -1623,51 +1815,84 @@ fun NotesSubTab(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    BatchSelectionBarAction(
-                        label = "Apagar",
-                        icon = Icons.Default.DeleteOutline,
-                        tint = MaterialTheme.colorScheme.error,
-                        testTag = "batch_action_delete",
-                        onClick = { showBatchDeleteConfirm = true }
-                    )
-                    BatchSelectionBarAction(
-                        label = "Arquivar",
-                        icon = Icons.Default.Archive,
-                        tint = MaterialTheme.colorScheme.secondary,
-                        testTag = "batch_action_archive",
-                        onClick = {
-                            viewModel.setNotesArchived(selectedNotes, true)
-                            selectedNoteIds = emptySet()
+                    if (collectionMode == NotesCollectionMode.TRASH) {
+                        BatchSelectionBarAction(
+                            label = "Restaurar",
+                            icon = Icons.Default.Restore,
+                            tint = MaterialTheme.colorScheme.primary,
+                            testTag = "batch_action_restore",
+                            onClick = {
+                                selectedNotes.forEach { viewModel.restoreNoteFromTrash(it) }
+                                selectedNoteIds = emptySet()
+                            }
+                        )
+                        BatchSelectionBarAction(
+                            label = "Apagar de vez",
+                            icon = Icons.Default.DeleteForever,
+                            tint = MaterialTheme.colorScheme.error,
+                            testTag = "batch_action_permanent_delete",
+                            onClick = { showBatchPermanentDeleteConfirm = true }
+                        )
+                    } else {
+                        BatchSelectionBarAction(
+                            label = "Apagar",
+                            icon = Icons.Default.DeleteOutline,
+                            tint = MaterialTheme.colorScheme.error,
+                            testTag = "batch_action_delete",
+                            onClick = { showBatchDeleteConfirm = true }
+                        )
+                        if (collectionMode == NotesCollectionMode.ARCHIVED) {
+                            BatchSelectionBarAction(
+                                label = "Desarquivar",
+                                icon = Icons.Default.Unarchive,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                testTag = "batch_action_unarchive",
+                                onClick = {
+                                    viewModel.setNotesArchived(selectedNotes, false)
+                                    selectedNoteIds = emptySet()
+                                }
+                            )
+                        } else {
+                            BatchSelectionBarAction(
+                                label = "Arquivar",
+                                icon = Icons.Default.Archive,
+                                tint = MaterialTheme.colorScheme.secondary,
+                                testTag = "batch_action_archive",
+                                onClick = {
+                                    viewModel.setNotesArchived(selectedNotes, true)
+                                    selectedNoteIds = emptySet()
+                                }
+                            )
                         }
-                    )
-                    BatchSelectionBarAction(
-                        label = "Exportar",
-                        icon = Icons.Default.IosShare,
-                        tint = MaterialTheme.colorScheme.primary,
-                        testTag = "batch_action_export",
-                        onClick = { showBatchExportDialog = true }
-                    )
-                    BatchSelectionBarAction(
-                        label = "Colorir",
-                        icon = Icons.Default.Palette,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        testTag = "batch_action_color",
-                        onClick = { showBatchColorDialog = true }
-                    )
-                    BatchSelectionBarAction(
-                        label = "Categoria",
-                        icon = Icons.Default.Label,
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        testTag = "batch_action_category",
-                        onClick = { showBatchCategoryDialog = true }
-                    )
+                        BatchSelectionBarAction(
+                            label = "Exportar",
+                            icon = Icons.Default.IosShare,
+                            tint = MaterialTheme.colorScheme.primary,
+                            testTag = "batch_action_export",
+                            onClick = { showBatchExportDialog = true }
+                        )
+                        BatchSelectionBarAction(
+                            label = "Colorir",
+                            icon = Icons.Default.Palette,
+                            tint = MaterialTheme.colorScheme.tertiary,
+                            testTag = "batch_action_color",
+                            onClick = { showBatchColorDialog = true }
+                        )
+                        BatchSelectionBarAction(
+                            label = "Categoria",
+                            icon = Icons.Default.Label,
+                            tint = MaterialTheme.colorScheme.onSurface,
+                            testTag = "batch_action_category",
+                            onClick = { showBatchCategoryDialog = true }
+                        )
+                    }
                 }
             }
         }
 
         // Dimmed backdrop when FAB speed-dial is open
         AnimatedVisibility(
-            visible = isCreateMenuExpanded && !isSelectionMode,
+            visible = isCreateMenuExpanded && !isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier.fillMaxSize()
@@ -1690,7 +1915,7 @@ fun NotesSubTab(
 
         // Speed-Dial circular action buttons stacked cleanly ABOVE the FAB
         AnimatedVisibility(
-            visible = isCreateMenuExpanded && !isSelectionMode,
+            visible = isCreateMenuExpanded && !isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE,
             enter = fadeIn() + slideInVertically { it / 3 } + scaleIn(initialScale = 0.9f),
             exit = fadeOut() + slideOutVertically { it / 3 } + scaleOut(targetScale = 0.9f),
             modifier = Modifier
@@ -1802,8 +2027,8 @@ fun NotesSubTab(
             }
         }
 
-        // Circular Citrus Glow FAB (hidden while multi-selection action bar is active)
-        if (!isSelectionMode) {
+        // Circular Citrus Glow FAB (hidden while multi-selection action bar or Trash/Archived mode is active)
+        if (!isSelectionMode && collectionMode == NotesCollectionMode.ACTIVE) {
             val fabTint = if (MaterialTheme.colorScheme.primary.luminance() > 0.45f) Color(0xFF141218) else Color.White
             FloatingActionButton(
                 onClick = { isCreateMenuExpanded = !isCreateMenuExpanded },
@@ -1992,14 +2217,14 @@ fun NotesSubTab(
             title = when (target.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "Remover PDF"
                 NoteDocumentType.DOCX -> "Remover Word (.docx)"
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
                     "Remover ${target.resolvedDocumentType.label}"
                 NoteDocumentType.MARKDOWN -> "Mover para a Lixeira"
             },
             message = when (target.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "Deseja mover este PDF ('${target.title}') para a lixeira? O arquivo original no seu aparelho não será apagado."
                 NoteDocumentType.DOCX -> "Deseja mover este Word (.docx) ('${target.title}') para a lixeira? O arquivo original no seu aparelho não será apagado."
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
                     "Deseja mover '${target.title}' (${target.resolvedDocumentType.label}) para a lixeira? O arquivo original no seu aparelho não será apagado."
                 NoteDocumentType.MARKDOWN -> "Deseja mover a anotação '${target.title}' para a lixeira? Ela ficará disponível por 30 dias para restauração."
             },
@@ -2031,17 +2256,21 @@ fun NotesSubTab(
 
     // Mini Submenu on Note Long-Press or 3-dots click
     noteForSubmenu?.let { note ->
+        val isTrashedMode = collectionMode == NotesCollectionMode.TRASH
         NoteSubmenuDialog(
             note = note,
+            isTrashed = isTrashedMode,
             onDismiss = { noteForSubmenu = null },
             onTogglePin = { viewModel.togglePinNote(note) },
             onToggleArchive = { viewModel.setNoteArchived(note, !note.isArchived) },
             onDelete = { noteToDelete = note },
+            onRestore = { viewModel.restoreNoteFromTrash(note) },
+            onPermanentDelete = { noteToPermanentlyDelete = note },
             onChangeCategory = { noteForCategoryPicker = note },
-            onOpenReadOnly = if (note.isExternalDocument) {
+            onOpenReadOnly = if (note.isExternalDocument && !isTrashedMode) {
                 { openNoteItem(note) }
             } else null,
-            onConvertToNote = if (note.isExternalDocument) {
+            onConvertToNote = if (note.isExternalDocument && !isTrashedMode) {
                 {
                     viewModel.convertExternalDocumentToEditableNote(
                         docNote = note,
@@ -2053,10 +2282,10 @@ fun NotesSubTab(
                     )
                 }
             } else null,
-            onRenameExternal = if (note.isExternalDocument) {
+            onRenameExternal = if (note.isExternalDocument && !isTrashedMode) {
                 { noteToRenameExternal = note }
             } else null,
-            onRelinkExternal = if (note.isExternalDocument) {
+            onRelinkExternal = if (note.isExternalDocument && !isTrashedMode) {
                 {
                     noteAwaitingRelink = note
                     val docType = note.resolvedDocumentType
@@ -2085,29 +2314,59 @@ fun NotesSubTab(
         )
     }
 
-    // Trash Dialog
-    if (showTrashDialog) {
-        NotesTrashDialog(
-            trashNotes = trashNotes,
-            onRestore = { viewModel.restoreNoteFromTrash(it) },
-            onRestoreAll = { viewModel.restoreAllTrashedNotes() },
-            onPermanentDelete = { viewModel.permanentlyDeleteNote(it, context) },
-            onEmptyTrash = { viewModel.emptyNoteTrash(context) },
-            onDismiss = { showTrashDialog = false }
+    if (noteToPermanentlyDelete != null) {
+        val target = noteToPermanentlyDelete!!
+        ConfirmDeleteDialog(
+            title = "Excluir Definitivamente",
+            message = "Tem certeza de que deseja apagar '${target.title}'? O ficheiro .md da nota e suas mídias exclusivas também serão removidos definitivamente do armazenamento do aparelho.",
+            confirmButtonText = "Excluir Para Sempre",
+            onConfirm = {
+                viewModel.permanentlyDeleteNote(target, context)
+                noteToPermanentlyDelete = null
+            },
+            onDismiss = { noteToPermanentlyDelete = null }
         )
     }
 
-    // Archived Notes Dialog
-    if (showArchivedDialog) {
-        ArchivedNotesDialog(
-            archivedNotes = archivedNotes,
-            onOpenNote = { note ->
-                showArchivedDialog = false
-                openNoteItem(note)
+    if (showBatchPermanentDeleteConfirm && selectedNotes.isNotEmpty()) {
+        ConfirmDeleteDialog(
+            title = "Excluir ${selectedNotes.size} para sempre?",
+            message = "Os itens selecionados, seus ficheiros .md e mídias exclusivas serão excluídos definitivamente. Esta ação não pode ser desfeita.",
+            confirmButtonText = "Excluir Para Sempre",
+            onConfirm = {
+                selectedNotes.forEach { viewModel.permanentlyDeleteNote(it, context) }
+                selectedNoteIds = emptySet()
+                showBatchPermanentDeleteConfirm = false
             },
-            onUnarchive = { viewModel.setNoteArchived(it, false) },
-            onMoveToTrash = { noteToDelete = it },
-            onDismiss = { showArchivedDialog = false }
+            onDismiss = { showBatchPermanentDeleteConfirm = false }
+        )
+    }
+
+    if (showEmptyTrashConfirm) {
+        AlertDialog(
+            onDismissRequest = { showEmptyTrashConfirm = false },
+            title = { Text("Esvaziar lixeira?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    "Todas as ${trashNotes.size} anotações na lixeira, seus ficheiros .md e mídias exclusivas (imagens/áudios) serão excluídos definitivamente do armazenamento do aparelho. Esta ação não pode ser desfeita."
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showEmptyTrashConfirm = false
+                        viewModel.emptyNoteTrash(context)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Esvaziar")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showEmptyTrashConfirm = false }) {
+                    Text("Cancelar")
+                }
+            }
         )
     }
 }
@@ -2830,8 +3089,11 @@ fun SmallSquareNoteCard(
             )
 
             if (!note.isExternalDocument) {
+                val shortDateText = remember(note.updatedAt) {
+                    shortNoteDateFormatter.get()?.format(Date(note.updatedAt)).orEmpty()
+                }
                 Text(
-                    text = SimpleDateFormat("dd/MM", Locale.getDefault()).format(Date(note.updatedAt)),
+                    text = shortDateText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     color = paperColors.metaTextColor
@@ -2945,9 +3207,12 @@ fun DetailNoteCard(
                 }
 
                 if (!note.isExternalDocument) {
+                    val detailDateText = remember(note.updatedAt) {
+                        detailNoteDateFormatter.get()?.format(Date(note.updatedAt)).orEmpty()
+                    }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date(note.updatedAt)),
+                            text = detailDateText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = paperColors.metaTextColor
@@ -3240,240 +3505,18 @@ fun ListNoteCard(
 }
 
 /**
- * Trash dialog for restoring or permanently deleting notes
- */
-@Composable
-fun NotesTrashDialog(
-    trashNotes: List<Note>,
-    onRestore: (Note) -> Unit,
-    onRestoreAll: () -> Unit,
-    onPermanentDelete: (Note) -> Unit,
-    onEmptyTrash: () -> Unit,
-    onDismiss: () -> Unit
-) {
-    var noteToPermanentlyDelete by remember { mutableStateOf<Note?>(null) }
-    var showEmptyTrashConfirm by remember { mutableStateOf(false) }
-
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp)
-        ) {
-            Column(modifier = Modifier.padding(20.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Lixeira (${trashNotes.size})",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Fechar")
-                    }
-                }
-
-                Text(
-                    text = "Anotações excluídas ficam disponíveis por 30 dias para recuperação antes da exclusão permanente.",
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-
-                Spacer(modifier = Modifier.height(12.dp))
-
-                if (trashNotes.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(120.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = "A lixeira está vazia.",
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontSize = 13.sp
-                        )
-                    }
-                } else {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedButton(
-                            onClick = onRestoreAll,
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("trash_restore_all_btn")
-                        ) {
-                            Icon(Icons.Default.Restore, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Restaurar todas", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        Button(
-                            onClick = { showEmptyTrashConfirm = true },
-                            shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.error,
-                                contentColor = Color.White
-                            ),
-                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("trash_empty_btn")
-                        ) {
-                            Icon(Icons.Default.DeleteForever, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Esvaziar lixeira", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-
-                    if (showEmptyTrashConfirm) {
-                        AlertDialog(
-                            onDismissRequest = { showEmptyTrashConfirm = false },
-                            title = { Text("Esvaziar lixeira?", fontWeight = FontWeight.Bold) },
-                            text = {
-                                Text(
-                                    "Todas as ${trashNotes.size} anotações na lixeira, seus ficheiros .md e mídias exclusivas (imagens/áudios) serão excluídos definitivamente do armazenamento do aparelho. Esta ação não pode ser desfeita."
-                                )
-                            },
-                            confirmButton = {
-                                Button(
-                                    onClick = {
-                                        showEmptyTrashConfirm = false
-                                        onEmptyTrash()
-                                    },
-                                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                                ) {
-                                    Text("Esvaziar")
-                                }
-                            },
-                            dismissButton = {
-                                TextButton(onClick = { showEmptyTrashConfirm = false }) {
-                                    Text("Cancelar")
-                                }
-                            }
-                        )
-                    }
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 280.dp)
-                    ) {
-                        trashNotes.forEach { note ->
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = note.title,
-                                            fontWeight = FontWeight.Bold,
-                                            fontSize = 13.sp,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = note.category,
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
-
-                                    Row {
-                                        IconButton(
-                                            onClick = { onRestore(note) },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Restore,
-                                                contentDescription = "Restaurar",
-                                                tint = MaterialTheme.colorScheme.secondary
-                                            )
-                                        }
-
-                                        IconButton(
-                                            onClick = { noteToPermanentlyDelete = note },
-                                            modifier = Modifier.size(32.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteForever,
-                                                contentDescription = "Excluir Definitivamente",
-                                                tint = MaterialTheme.colorScheme.error
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Concluir")
-                }
-            }
-        }
-    }
-
-    if (noteToPermanentlyDelete != null) {
-        ConfirmDeleteDialog(
-            title = "Excluir Definitivamente",
-            message = "Tem certeza de que deseja apagar '${noteToPermanentlyDelete!!.title}'? O ficheiro .md da nota e suas mídias exclusivas também serão removidos definitivamente do armazenamento do aparelho.",
-            confirmButtonText = "Excluir Para Sempre",
-            onConfirm = {
-                onPermanentDelete(noteToPermanentlyDelete!!)
-                noteToPermanentlyDelete = null
-            },
-            onDismiss = { noteToPermanentlyDelete = null }
-        )
-    }
-}
-
-/**
  * Mini Submenu Dialog displayed when long-pressing a note card or tapping the 3-dots button.
  */
 @Composable
 fun NoteSubmenuDialog(
     note: Note,
+    isTrashed: Boolean = false,
     onDismiss: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleArchive: (() -> Unit)? = null,
     onDelete: () -> Unit,
+    onRestore: (() -> Unit)? = null,
+    onPermanentDelete: (() -> Unit)? = null,
     onDuplicate: () -> Unit,
     onChangeCategory: (() -> Unit)? = null,
     onOpenReadOnly: (() -> Unit)? = null,
@@ -3527,6 +3570,65 @@ fun NoteSubmenuDialog(
                     .padding(vertical = 4.dp),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
+                if (isTrashed) {
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = primaryColor.copy(alpha = 0.08f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onDismiss()
+                                onRestore?.invoke()
+                            }
+                            .padding(vertical = 10.dp, horizontal = 6.dp)
+                            .testTag("submenu_restore_note")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.Restore,
+                                contentDescription = null,
+                                tint = primaryColor,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "Restaurar anotação",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = primaryColor
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color.Transparent,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onDismiss()
+                                onPermanentDelete?.invoke()
+                            }
+                            .padding(vertical = 10.dp, horizontal = 6.dp)
+                            .testTag("submenu_permanent_delete_note")
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteForever,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Text(
+                                text = "Excluir definitivamente",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.error
+                            )
+                        }
+                    }
+                } else {
                 if (isExternal && onOpenReadOnly != null) {
                     Surface(
                         shape = RoundedCornerShape(8.dp),
@@ -3887,7 +3989,7 @@ fun NoteSubmenuDialog(
                             text = when (note.resolvedDocumentType) {
                                 NoteDocumentType.PDF -> "Mover PDF para a Lixeira"
                                 NoteDocumentType.DOCX -> "Mover Word para a Lixeira"
-                                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
+                                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
                                     "Mover ${note.resolvedDocumentType.label} para a Lixeira"
                                 NoteDocumentType.MARKDOWN -> "Mover para a Lixeira"
                             },
@@ -3895,6 +3997,7 @@ fun NoteSubmenuDialog(
                             style = MaterialTheme.typography.bodyMedium
                         )
                     }
+                }
                 }
             }
         },
@@ -3904,195 +4007,6 @@ fun NoteSubmenuDialog(
             }
         }
     )
-}
-
-/**
- * Dialog showing Archived Notes (regular notes, PDFs, and Word docs).
- * Clicking any archived note opens it normally; users can also unarchive or move to trash.
- */
-@Composable
-fun ArchivedNotesDialog(
-    archivedNotes: List<Note>,
-    onOpenNote: (Note) -> Unit,
-    onUnarchive: (Note) -> Unit,
-    onMoveToTrash: (Note) -> Unit,
-    onDismiss: () -> Unit
-) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(24.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp)
-                .testTag("archived_notes_dialog")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Archive,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Text(
-                            text = "Notas Arquivadas",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                    IconButton(onClick = onDismiss) {
-                        Icon(Icons.Default.Close, contentDescription = "Fechar")
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "Suas notas arquivadas não aparecem na tela inicial, mas abrem normalmente por aqui.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(modifier = Modifier.height(14.dp))
-
-                if (archivedNotes.isEmpty()) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Archive,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
-                                modifier = Modifier.size(40.dp)
-                            )
-                            Text(
-                                text = "Nenhuma nota arquivada",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                } else {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 360.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        items(archivedNotes, key = { it.id }) { note ->
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .clickable { onOpenNote(note) }
-                                    .testTag("archived_note_item_${note.id}")
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween
-                                ) {
-                                    Row(
-                                        modifier = Modifier.weight(1f),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = when {
-                                                note.isPdfDocument -> Icons.Default.PictureAsPdf
-                                                note.isDocxDocument -> Icons.Default.Article
-                                                note.isEbookOrComicDocument -> Icons.Default.MenuBook
-                                                else -> Icons.Default.Description
-                                            },
-                                            contentDescription = null,
-                                            tint = when {
-                                                note.isPdfDocument -> Color(0xFFDC2626)
-                                                note.isDocxDocument -> Color(0xFF2563EB)
-                                                note.isEbookOrComicDocument -> accentColorForDocType(note.resolvedDocumentType)
-                                                else -> MaterialTheme.colorScheme.primary
-                                            },
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = note.title.ifBlank { "Sem título" },
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = note.category.ifBlank { "Geral" },
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 1
-                                            )
-                                        }
-                                    }
-
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { onUnarchive(note) },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Unarchive,
-                                                contentDescription = "Desarquivar",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { onMoveToTrash(note) },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.DeleteOutline,
-                                                contentDescription = "Mover para a Lixeira",
-                                                tint = MaterialTheme.colorScheme.error,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(14.dp))
-                Button(
-                    onClick = onDismiss,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Text("Fechar")
-                }
-            }
-        }
-    }
 }
 
 @Composable

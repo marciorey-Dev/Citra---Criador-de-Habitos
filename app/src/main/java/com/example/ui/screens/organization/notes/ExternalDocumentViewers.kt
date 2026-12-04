@@ -646,6 +646,8 @@ fun ExternalPdfReaderScreen(
 
     var loadError by remember { mutableStateOf<String?>(null) }
     var pageCount by remember { mutableIntStateOf(0) }
+    var isOpeningPdf by remember { mutableStateOf(true) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
 
     var activePfd by remember { mutableStateOf<ParcelFileDescriptor?>(null) }
     var activeRenderer by remember { mutableStateOf<PdfRenderer?>(null) }
@@ -659,45 +661,73 @@ fun ExternalPdfReaderScreen(
         }
     }
 
-    DisposableEffect(note.externalUri) {
+    LaunchedEffect(note.externalUri, reloadNonce) {
         isDisposed.set(false)
-        val pfd = ExternalDocumentUriHelper.openParcelFileDescriptor(context, note.externalUri)
-        if (pfd == null) {
-            loadError = "Arquivo PDF inacessível neste caminho. Se o arquivo foi movido ou a permissão expirou, toque em Carregar outro PDF."
-            activePfd = null
-            activeRenderer = null
-            pageCount = 0
-        } else {
+        isOpeningPdf = true
+        loadError = null
+
+        val prevRenderer = activeRenderer
+        val prevPfd = activePfd
+        activeRenderer = null
+        activePfd = null
+        pageCount = 0
+
+        val openResult = withContext(Dispatchers.IO) {
+            renderMutex.withLock {
+                try { prevRenderer?.close() } catch (_: Exception) {}
+                try { prevPfd?.close() } catch (_: Exception) {}
+            }
+
+            val pfd = ExternalDocumentUriHelper.openParcelFileDescriptor(context, note.externalUri)
+            if (isDisposed.get()) {
+                try { pfd?.close() } catch (_: Exception) {}
+                return@withContext Triple<ParcelFileDescriptor?, PdfRenderer?, String?>(null, null, null)
+            }
+            if (pfd == null) {
+                return@withContext Triple<ParcelFileDescriptor?, PdfRenderer?, String?>(
+                    null,
+                    null,
+                    "Arquivo PDF inacessível neste caminho. Se o arquivo foi movido ou a permissão expirou, toque em Carregar outro PDF."
+                )
+            }
+
             try {
                 val renderer = PdfRenderer(pfd)
-                if (renderer.pageCount <= 0) {
-                    loadError = "Este PDF não possui páginas legíveis."
-                    renderer.close()
-                    pfd.close()
-                    activePfd = null
-                    activeRenderer = null
-                    pageCount = 0
+                if (isDisposed.get()) {
+                    try { renderer.close() } catch (_: Exception) {}
+                    try { pfd.close() } catch (_: Exception) {}
+                    Triple(null, null, null)
+                } else if (renderer.pageCount <= 0) {
+                    try { renderer.close() } catch (_: Exception) {}
+                    try { pfd.close() } catch (_: Exception) {}
+                    Triple(null, null, "Este PDF não possui páginas legíveis.")
                 } else {
-                    loadError = null
-                    activePfd = pfd
-                    activeRenderer = renderer
-                    pageCount = renderer.pageCount
+                    Triple(pfd, renderer, null)
                 }
-            } catch (e: SecurityException) {
-                loadError = "Este PDF está protegido por senha e requer desbloqueio antes da visualização."
+            } catch (_: SecurityException) {
                 try { pfd.close() } catch (_: Exception) {}
-                activePfd = null
-                activeRenderer = null
-                pageCount = 0
+                Triple(null, null, "Este PDF está protegido por senha e requer desbloqueio antes da visualização.")
             } catch (e: Exception) {
-                loadError = "Não foi possível abrir o PDF: ${e.message ?: "formato inválido"}."
                 try { pfd.close() } catch (_: Exception) {}
-                activePfd = null
-                activeRenderer = null
-                pageCount = 0
+                Triple(null, null, "Não foi possível abrir o PDF: ${e.message ?: "formato inválido"}.")
             }
         }
 
+        if (!isDisposed.get()) {
+            val (openedPfd, openedRenderer, err) = openResult
+            activePfd = openedPfd
+            activeRenderer = openedRenderer
+            pageCount = openedRenderer?.pageCount ?: 0
+            loadError = err
+            isOpeningPdf = false
+        } else {
+            try { openResult.second?.close() } catch (_: Exception) {}
+            try { openResult.first?.close() } catch (_: Exception) {}
+        }
+    }
+
+    DisposableEffect(note.externalUri) {
+        isDisposed.set(false)
         onDispose {
             isDisposed.set(true)
             bitmapCache.evictAll()
@@ -879,10 +909,20 @@ fun ExternalPdfReaderScreen(
                         }
                     }
                 }
-                else -> {
+                isOpeningPdf -> {
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         CircularProgressIndicator()
                     }
+                }
+                else -> {
+                    ExternalDocumentMissingState(
+                        message = "Não foi possível exibir este PDF.",
+                        relinkLabel = "Carregar outro PDF",
+                        onRelink = onRelinkClick,
+                        onRemoveLink = onRemoveLink,
+                        onClose = onClose,
+                        relinkTestTag = "pdf_reader_relink_btn"
+                    )
                 }
             }
         }
@@ -1018,9 +1058,12 @@ private fun PdfPageCard(
     val isLiteMode = com.example.util.LocalCitraLiteMode.current
     val cacheKey = "${pageIndex}_${renderBucket}_${if (isLiteMode) "lite" else "full"}"
     var renderedBitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
+    var renderFailed by remember(cacheKey) { mutableStateOf(false) }
+    var retryTrigger by remember(cacheKey) { mutableIntStateOf(0) }
 
-    LaunchedEffect(renderer, cacheKey, targetWidthPx) {
+    LaunchedEffect(renderer, cacheKey, targetWidthPx, retryTrigger) {
         if (isDisposed.get()) return@LaunchedEffect
+        renderFailed = false
         val cached = bitmapCache.get(cacheKey)
         if (cached != null && !cached.isRecycled) {
             renderedBitmap = cached
@@ -1034,8 +1077,8 @@ private fun PdfPageCard(
                         val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
                         val w = targetWidthPx.coerceAtLeast(360)
                         val h = (w * ratio).toInt().coerceIn(360, if (isLiteMode) 1440 else 3200)
-                        val cfg = if (isLiteMode) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                        val out = Bitmap.createBitmap(w, h, cfg)
+                        // Android PdfRenderer.Page.render strictly requires Bitmap.Config.ARGB_8888
+                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
                         out.eraseColor(AndroidColor.WHITE)
                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         if (!isDisposed.get()) {
@@ -1048,8 +1091,13 @@ private fun PdfPageCard(
                 }
             }
         }
-        if (bmp != null && !isDisposed.get()) {
-            renderedBitmap = bmp
+        if (!isDisposed.get()) {
+            if (bmp != null) {
+                renderedBitmap = bmp
+                renderFailed = false
+            } else {
+                renderFailed = true
+            }
         }
     }
 
@@ -1071,6 +1119,26 @@ private fun PdfPageCard(
                     contentScale = ContentScale.FillWidth,
                     modifier = Modifier.fillMaxWidth()
                 )
+            } else if (renderFailed) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(260.dp)
+                        .background(Color.White)
+                        .padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        text = "Não foi possível renderizar esta página.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color(0xFF475569)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedButton(onClick = { retryTrigger++ }) {
+                        Text("Tentar novamente")
+                    }
+                }
             } else {
                 Box(
                     modifier = Modifier

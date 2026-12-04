@@ -508,7 +508,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val msg = when (note.resolvedDocumentType) {
                 NoteDocumentType.PDF -> if (isArchived) "PDF arquivado com sucesso" else "PDF restaurado para as notas"
                 NoteDocumentType.DOCX -> if (isArchived) "Word (.docx) arquivado com sucesso" else "Word (.docx) restaurado para as notas"
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
                     if (isArchived) "${note.resolvedDocumentType.label} arquivado com sucesso" else "${note.resolvedDocumentType.label} restaurado para as notas"
                 NoteDocumentType.MARKDOWN -> if (isArchived) "Nota arquivada com sucesso" else "Nota restaurada para as notas principais"
             }
@@ -1557,6 +1557,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             _userMessage.emit("Tarefa criada com sucesso!")
+            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
+                refreshExternalCalendarEvents(_selectedCalendarDate.value)
+            }
         }
     }
 
@@ -1564,6 +1567,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateTask(task)
             _userMessage.emit("Tarefa atualizada!")
+            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
+                refreshExternalCalendarEvents(_selectedCalendarDate.value)
+            }
         }
     }
 
@@ -1580,6 +1586,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             } else {
                 _userMessage.emit("Tarefa reativada!")
             }
+            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
+                refreshExternalCalendarEvents(_selectedCalendarDate.value)
+            }
         }
     }
 
@@ -1590,6 +1599,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val isDone = repository.toggleTaskCompleted(task)
             if (isDone) {
                 _userMessage.emit("Tarefa '${task.title}' concluída!")
+            }
+            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
+                refreshExternalCalendarEvents(_selectedCalendarDate.value)
             }
             // Bidirectional sync: sync task completion status with all checklist items across notes
             try {
@@ -2893,7 +2905,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                                     is com.example.util.PdfConversionResult.Error -> null to res.message
                                 }
                             }
-                            NoteDocumentType.DOCX, NoteDocumentType.PPT -> {
+                            NoteDocumentType.DOCX -> {
                                 val res = com.example.util.DocxDocumentEngine.convertToMarkdown(input) { bytes, ext ->
                                     saveDocxExtractedImage(context, bytes, ext)
                                 }
@@ -2988,7 +3000,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val msg = when (val dt = note.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "PDF movido para a Lixeira."
                 NoteDocumentType.DOCX -> "Documento Word (.docx) movido para a Lixeira."
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
                     "${dt.label} movido para a Lixeira."
                 NoteDocumentType.MARKDOWN -> "Anotação movida para a Lixeira (30 dias)."
             }
@@ -3051,7 +3063,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val msg = when (val dt = note.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "PDF removido definitivamente do Citra."
                 NoteDocumentType.DOCX -> "Word (.docx) removido definitivamente do Citra."
-                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT ->
+                NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 ->
                     "${dt.label} removido definitivamente do Citra."
                 NoteDocumentType.MARKDOWN -> "Anotação e mídias exclusivas removidas definitivamente do aparelho."
             }

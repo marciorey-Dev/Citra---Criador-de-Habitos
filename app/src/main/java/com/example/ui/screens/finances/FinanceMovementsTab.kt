@@ -161,7 +161,7 @@ fun FinanceMovementsTab(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         // 1. Search Bar + Type Filter Pills
-        item {
+        item(key = "movements_search_controls", contentType = "search_controls") {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     value = searchQuery,
@@ -232,7 +232,7 @@ fun FinanceMovementsTab(
         }
 
         // 2. Shared Period Navigator
-        item {
+        item(key = "movements_period_nav", contentType = "period_nav") {
             FinancePeriodNavigatorCard(
                 periodMode = periodMode,
                 periodTitle = periodTitle,
@@ -244,7 +244,7 @@ fun FinanceMovementsTab(
 
         // 3. Date-Grouped Chronological List (Zero mixed items)
         if (dayGroups.isEmpty()) {
-            item {
+            item(key = "movements_empty", contentType = "empty") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -288,7 +288,7 @@ fun FinanceMovementsTab(
             }
         } else {
             dayGroups.forEach { group ->
-                item(key = "header_${group.dayKey}") {
+                item(key = "header_${group.dayKey}", contentType = "day_header") {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -310,7 +310,11 @@ fun FinanceMovementsTab(
                     }
                 }
 
-                items(group.entries, key = { it.id }) { entry ->
+                items(
+                    items = group.entries,
+                    key = { it.id },
+                    contentType = { "entry_row" }
+                ) { entry ->
                     FinanceEntryRowCard(
                         entry = entry,
                         category = categoryMap[entry.categoryId],
@@ -335,7 +339,7 @@ private fun FinanceEntryRowCard(
     onDelete: () -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
-    val catColor = Color(category?.colorHex ?: 0xFFFF8B1F)
+    val catColor = remember(category?.colorHex) { Color(category?.colorHex ?: 0xFFFF8B1F) }
     val entryCurrency = remember(entry.currencyCode) { FinanceCurrency.fromCode(entry.currencyCode) }
     val isIncome = entry.type == FinanceEntryType.INCOME.id
 
@@ -469,35 +473,37 @@ private fun FinanceEntryRowCard(
                         modifier = Modifier.size(18.dp)
                     )
                 }
-                DropdownMenu(
-                    expanded = menuExpanded,
-                    onDismissRequest = { menuExpanded = false },
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                ) {
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
-                        text = { Text("Editar") },
-                        onClick = {
-                            menuExpanded = false
-                            onEdit()
-                        }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
-                        text = { Text("Duplicar") },
-                        onClick = {
-                            menuExpanded = false
-                            onDuplicate()
-                        }
-                    )
-                    DropdownMenuItem(
-                        leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = RedAction) },
-                        text = { Text("Apagar", color = RedAction) },
-                        onClick = {
-                            menuExpanded = false
-                            onDelete()
-                        }
-                    )
+                if (menuExpanded) {
+                    DropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false },
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Edit, contentDescription = null) },
+                            text = { Text("Editar") },
+                            onClick = {
+                                menuExpanded = false
+                                onEdit()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.ContentCopy, contentDescription = null) },
+                            text = { Text("Duplicar") },
+                            onClick = {
+                                menuExpanded = false
+                                onDuplicate()
+                            }
+                        )
+                        DropdownMenuItem(
+                            leadingIcon = { Icon(Icons.Default.Delete, contentDescription = null, tint = RedAction) },
+                            text = { Text("Apagar", color = RedAction) },
+                            onClick = {
+                                menuExpanded = false
+                                onDelete()
+                            }
+                        )
+                    }
                 }
             }
         }

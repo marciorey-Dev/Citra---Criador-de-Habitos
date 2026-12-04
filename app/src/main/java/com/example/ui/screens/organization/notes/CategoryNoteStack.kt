@@ -257,9 +257,9 @@ fun CategoryNoteStack(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    NoteDocumentType.DOCX, NoteDocumentType.PPT -> {
+                                    NoteDocumentType.DOCX -> {
                                         Text(
-                                            text = "Documento .pptx/.docx · Toque para abrir",
+                                            text = "Documento .docx · Toque para abrir",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = DocxSheetAccentColor.copy(alpha = 0.85f),
                                             maxLines = 1,
@@ -626,7 +626,7 @@ fun CategoryNoteStack(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            NoteDocumentType.DOCX, NoteDocumentType.PPT -> {
+                                            NoteDocumentType.DOCX -> {
                                                 Text(
                                                     text = "Documento .docx · Toque para abrir",
                                                     style = MaterialTheme.typography.bodySmall,
@@ -635,7 +635,7 @@ fun CategoryNoteStack(
                                                     overflow = TextOverflow.Ellipsis
                                                 )
                                             }
-                                            NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2, NoteDocumentType.PPT -> {
+                                            NoteDocumentType.EPUB, NoteDocumentType.MOBI, NoteDocumentType.CBZ, NoteDocumentType.FB2 -> {
                                                 val docType = note.resolvedDocumentType
                                                 Text(
                                                     text = "${docType.label} · Toque para ler",

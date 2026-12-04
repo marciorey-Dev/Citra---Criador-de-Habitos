@@ -8,7 +8,6 @@ enum class NoteDocumentType(val id: String, val label: String) {
     MARKDOWN("MARKDOWN", "Nota"),
     PDF("PDF", "PDF"),
     DOCX("DOCX", "Word (.docx)"),
-    PPT("PPT", "PowerPoint (.pptx)"),
     EPUB("EPUB", "EPUB"),
     MOBI("MOBI", "MOBI"),
     CBZ("CBZ", "CBZ"),
@@ -22,7 +21,6 @@ enum class NoteDocumentType(val id: String, val label: String) {
             MARKDOWN -> "md"
             PDF -> "pdf"
             DOCX -> "docx"
-            PPT -> "pptx"
             EPUB -> "epub"
             MOBI -> "mobi"
             CBZ -> "cbz"
@@ -34,7 +32,6 @@ enum class NoteDocumentType(val id: String, val label: String) {
             MARKDOWN -> "text/markdown"
             PDF -> "application/pdf"
             DOCX -> "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-            PPT -> "application/vnd.openxmlformats-officedocument.presentationml.presentation"
             EPUB -> "application/epub+zip"
             MOBI -> "application/x-mobipocket-ebook"
             CBZ -> "application/vnd.comicbook+zip"

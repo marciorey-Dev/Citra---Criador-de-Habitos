@@ -71,8 +71,25 @@ class AbsoluteAlarmsAndGlobalTimerTest {
         prefs.reloadReactiveTimerState()
     }
 
+    private val viewModelStore = androidx.lifecycle.ViewModelStore()
+
+    private fun createTrackedViewModel(): MainViewModel {
+        val vm = MainViewModel(app)
+        val key = "vm_${System.nanoTime()}"
+        val provider = androidx.lifecycle.ViewModelProvider(
+            viewModelStore,
+            object : androidx.lifecycle.ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T = vm as T
+            }
+        )
+        return provider[key, MainViewModel::class.java]
+    }
+
     @After
     fun tearDown() {
+        viewModelStore.clear()
+        composeTestRule.mainClock.autoAdvance = true
         app.getSharedPreferences("citra_prefs", Context.MODE_PRIVATE).edit().clear().commit()
         DirectBootAlarmStore.clearAll(app)
         prefs.clearCitraTimerBalls()
@@ -180,7 +197,7 @@ class AbsoluteAlarmsAndGlobalTimerTest {
         )
         assertTrue(claimed)
 
-        val viewModel = MainViewModel(app)
+        val viewModel = createTrackedViewModel()
         assertNotNull(viewModel.pendingTimerCelebration.value)
         assertEquals(1, JSONArray(viewModel.citraTimerBallsJson.value).length())
         assertEquals(PomodoroPhase.BREAK, viewModel.pomodoroState.value.currentPhase)
@@ -223,7 +240,7 @@ class AbsoluteAlarmsAndGlobalTimerTest {
             )
         }
 
-        val viewModel = MainViewModel(app)
+        val viewModel = createTrackedViewModel()
         composeTestRule.setContent {
             MaterialTheme {
                 TimerScreen(

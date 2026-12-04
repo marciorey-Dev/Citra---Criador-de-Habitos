@@ -260,18 +260,21 @@ fun FullScreenNoteEditor(
 
     // Detect any missing media on opening note/pasting without blocking UI thread
     LaunchedEffect(editorValue.text, bgUri, initialNote?.id) {
-        kotlinx.coroutines.delay(200)
+        val curText = editorValue.text
+        kotlinx.coroutines.delay(if (curText.length > 2_500) 900L else 150L)
         withContext(Dispatchers.IO) {
             val missing = mutableListOf<String>()
             if (!bgUri.isNullOrBlank() && !MediaStorageHelper.isMediaFileValid(context, bgUri)) {
                 missing.add("Imagem de fundo")
             }
-            val tokens = ObsidianMarkdownEngine.parseMediaTokens(editorValue.text)
-            tokens.forEach { token ->
-                if (token.url.isNotBlank() && !MediaStorageHelper.isMediaFileValid(context, token.url)) {
-                    val name = token.titleOrAlt.ifBlank { token.url.substringAfterLast('/') }
-                    val type = if (token.isAudio) "Áudio" else "Imagem"
-                    missing.add("$type: $name")
+            if (curText.contains("![") || curText.contains("[audio:", ignoreCase = true)) {
+                val tokens = ObsidianMarkdownEngine.parseMediaTokens(curText)
+                tokens.forEach { token ->
+                    if (token.url.isNotBlank() && !MediaStorageHelper.isMediaFileValid(context, token.url)) {
+                        val name = token.titleOrAlt.ifBlank { token.url.substringAfterLast('/') }
+                        val type = if (token.isAudio) "Áudio" else "Imagem"
+                        missing.add("$type: $name")
+                    }
                 }
             }
             missingMediaItems = missing
@@ -284,7 +287,7 @@ fun FullScreenNoteEditor(
         val hasPotentialRemoteImage = snapshotText.contains("![") &&
             (snapshotText.contains("http://", ignoreCase = true) || snapshotText.contains("https://", ignoreCase = true))
         if (hasPotentialRemoteImage) {
-            kotlinx.coroutines.delay(450L)
+            kotlinx.coroutines.delay(if (snapshotText.length > 2_500) 900L else 250L)
             val resolvedText = withContext(Dispatchers.IO) {
                 MediaStorageHelper.resolveAndDownloadRemoteImages(context, snapshotText)
             }
@@ -1341,9 +1344,18 @@ fun FullScreenNoteEditor(
                     }
                 }
 
-                // 2. Editorial Timestamp & Reading Pulse
-                val wordCount = remember(editorValue.text) {
-                    countWordsFast(editorValue.text)
+                // 2. Editorial Timestamp & Reading Pulse (debounced for large notes to avoid keystroke stalls)
+                var wordCount by remember(initialNote?.id) {
+                    mutableIntStateOf(countWordsFast(editorValue.text))
+                }
+                LaunchedEffect(editorValue.text) {
+                    val currentText = editorValue.text
+                    if (currentText.length <= 2_500) {
+                        wordCount = countWordsFast(currentText)
+                    } else {
+                        kotlinx.coroutines.delay(350L)
+                        wordCount = withContext(Dispatchers.Default) { countWordsFast(currentText) }
+                    }
                 }
                 val readMinutes = remember(wordCount) {
                     (wordCount / 180).coerceAtLeast(1)
@@ -1492,6 +1504,16 @@ fun FullScreenNoteEditor(
                                         TextRange(segText.length)
                                     }
                                     val vtSel = if (cursorInsideSeg) localSel else TextRange.Zero
+                                    val activeLineStart = remember(cursorInsideSeg, localSel.start, segText.length) {
+                                        if (!cursorInsideSeg) {
+                                            -1
+                                        } else {
+                                            val c = localSel.start.coerceIn(0, segText.length)
+                                            if (c == 0) 0 else segText.lastIndexOf('\n', c - 1).let { if (it == -1) 0 else it + 1 }
+                                        }
+                                    }
+                                    val latestVtSelHolder = remember { arrayOf(vtSel) }
+                                    latestVtSelHolder[0] = vtSel
 
                                     BasicTextField(
                                         value = TextFieldValue(text = segText, selection = localSel),
@@ -1536,26 +1558,26 @@ fun FullScreenNoteEditor(
                                                 }
                                                 lastTypingTime = now
 
-                                                if (textDiff in 1..6 && newVal.text.length < 30_000 && curText.length < 30_000) {
-                                                    val oldLines = curText.lines()
-                                                    val newLines = newVal.text.lines()
-                                                    if (oldLines.size == newLines.size) {
-                                                        for (i in oldLines.indices) {
-                                                            val o = oldLines[i].trim()
-                                                            val n = newLines[i].trim()
-                                                            if (o != n) {
-                                                                val oChecked = o.startsWith("- [x]", ignoreCase = true) || o.startsWith("* [x]", ignoreCase = true)
-                                                                val nChecked = n.startsWith("- [x]", ignoreCase = true) || n.startsWith("* [x]", ignoreCase = true)
-                                                                val oUnchecked = o.startsWith("- [ ]") || o.startsWith("* [ ]")
-                                                                val nUnchecked = n.startsWith("- [ ]") || n.startsWith("* [ ]")
-                                                                if (oUnchecked && nChecked) {
-                                                                    val text = n.substring(5).removePrefix("~~").removeSuffix("~~").trim()
-                                                                    onToggleChecklistTaskSync?.invoke(text, true)
-                                                                } else if (oChecked && nUnchecked) {
-                                                                    val text = n.substring(5).removePrefix("~~").removeSuffix("~~").trim()
-                                                                    onToggleChecklistTaskSync?.invoke(text, false)
-                                                                }
-                                                            }
+                                                if (textDiff in 1..6 && onToggleChecklistTaskSync != null) {
+                                                    val nPos = newVal.selection.start.coerceIn(0, newVal.text.length)
+                                                    val nLineStart = if (nPos == 0) 0 else newVal.text.lastIndexOf('\n', nPos - 1).let { if (it == -1) 0 else it + 1 }
+                                                    val nLineEnd = newVal.text.indexOf('\n', nLineStart).let { if (it == -1) newVal.text.length else it }
+                                                    val nTrim = newVal.text.substring(nLineStart, nLineEnd).trim()
+                                                    val nChecked = nTrim.startsWith("- [x]", ignoreCase = true) || nTrim.startsWith("* [x]", ignoreCase = true)
+                                                    val nUnchecked = nTrim.startsWith("- [ ]") || nTrim.startsWith("* [ ]")
+                                                    if (nChecked || nUnchecked) {
+                                                        val oPos = editorValue.selection.start.coerceIn(0, curText.length)
+                                                        val oLineStart = if (oPos == 0) 0 else curText.lastIndexOf('\n', oPos - 1).let { if (it == -1) 0 else it + 1 }
+                                                        val oLineEnd = curText.indexOf('\n', oLineStart).let { if (it == -1) curText.length else it }
+                                                        val oTrim = curText.substring(oLineStart, oLineEnd).trim()
+                                                        val oChecked = oTrim.startsWith("- [x]", ignoreCase = true) || oTrim.startsWith("* [x]", ignoreCase = true)
+                                                        val oUnchecked = oTrim.startsWith("- [ ]") || oTrim.startsWith("* [ ]")
+                                                        if (oUnchecked && nChecked) {
+                                                            val taskText = nTrim.substring(5).removePrefix("~~").removeSuffix("~~").trim()
+                                                            onToggleChecklistTaskSync.invoke(taskText, true)
+                                                        } else if (oChecked && nUnchecked) {
+                                                            val taskText = nTrim.substring(5).removePrefix("~~").removeSuffix("~~").trim()
+                                                            onToggleChecklistTaskSync.invoke(taskText, false)
                                                         }
                                                     }
                                                 }
@@ -1573,12 +1595,12 @@ fun FullScreenNoteEditor(
                                             imeAction = ImeAction.Default
                                         ),
                                         cursorBrush = SolidColor(primaryColor),
-                                        visualTransformation = remember(vtSel, cursorInsideSeg, isDarkBg, primaryColor, textColor) {
+                                        visualTransformation = remember(activeLineStart, cursorInsideSeg, isDarkBg, primaryColor, textColor) {
                                             VisualTransformation { text ->
                                                 val styled = try {
                                                     val result = ObsidianMarkdownEngine.buildLivePreviewAnnotatedString(
                                                         text = text.text,
-                                                        selection = vtSel,
+                                                        selection = latestVtSelHolder[0],
                                                         primaryColor = primaryColor,
                                                         textColor = textColor,
                                                         isDarkBg = isDarkBg,

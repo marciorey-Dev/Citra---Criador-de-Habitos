@@ -81,26 +81,43 @@ fun TasksSubTab(
     var taskToEdit by remember { mutableStateOf<Task?>(null) }
     var taskToDelete by remember { mutableStateOf<Task?>(null) }
 
-    val pendingCount = remember(tasks) { tasks.count { !it.isCompleted && !it.isWontDo && it.isReadyForMainList() } }
-    val completedCount = remember(tasks) { tasks.count { it.isCompleted } }
-    val wontDoCount = remember(tasks) { tasks.count { it.isWontDo } }
-    val futureCount = remember(tasks) { tasks.count { !it.isCompleted && !it.isWontDo && !it.isReadyForMainList() } }
-    val completionPercent = remember(tasks, completedCount) {
-        val totalVisible = tasks.count { it.isReadyForMainList() || it.isCompleted }
-        if (totalVisible == 0) 0 else (completedCount * 100) / totalVisible
+    val taskSummary = remember(tasks, filterMode) {
+        var pending = 0
+        var completed = 0
+        var wontDo = 0
+        var future = 0
+        var totalVisible = 0
+        val filtered = ArrayList<Task>(tasks.size)
+        for (t in tasks) {
+            val ready = t.isReadyForMainList()
+            if (ready || t.isCompleted) totalVisible++
+            when {
+                t.isCompleted -> completed++
+                t.isWontDo -> wontDo++
+                ready -> pending++
+                else -> future++
+            }
+            val matches = when (filterMode) {
+                "PENDING" -> !t.isCompleted && !t.isWontDo && ready
+                "COMPLETED" -> t.isCompleted
+                "WONT_DO" -> t.isWontDo
+                "FUTURE" -> !t.isCompleted && !t.isWontDo && !ready
+                else -> true
+            }
+            if (matches) filtered.add(t)
+        }
+        val pct = if (totalVisible == 0) 0 else (completed * 100) / totalVisible
+        Triple(listOf(pending, completed, wontDo, future, pct), filtered, totalVisible)
     }
+    val counts = taskSummary.first
+    val pendingCount = counts[0]
+    val completedCount = counts[1]
+    val wontDoCount = counts[2]
+    val futureCount = counts[3]
+    val completionPercent = counts[4]
+    val filteredTasks = taskSummary.second
 
     var taskForWontDo by remember { mutableStateOf<Task?>(null) }
-
-    val filteredTasks = remember(tasks, filterMode) {
-        when (filterMode) {
-            "PENDING" -> tasks.filter { !it.isCompleted && !it.isWontDo && it.isReadyForMainList() }
-            "COMPLETED" -> tasks.filter { it.isCompleted }
-            "WONT_DO" -> tasks.filter { it.isWontDo }
-            "FUTURE" -> tasks.filter { !it.isCompleted && !it.isWontDo && !it.isReadyForMainList() }
-            else -> tasks
-        }
-    }
 
     Box(modifier = Modifier.fillMaxSize()) {
         LazyColumn(
@@ -111,7 +128,7 @@ fun TasksSubTab(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Secondary Pill Filter Chips
-            item {
+            item(key = "tasks_filter_row", contentType = "filter_row") {
                 LazyRow(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -167,7 +184,7 @@ fun TasksSubTab(
             }
 
             // Warm Motivation Banner
-            item {
+            item(key = "tasks_motivation_banner", contentType = "banner") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
@@ -250,7 +267,7 @@ fun TasksSubTab(
             }
 
             if (filteredTasks.isEmpty()) {
-                item {
+                item(key = "tasks_empty_state", contentType = "empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -283,7 +300,11 @@ fun TasksSubTab(
                     }
                 }
             } else {
-                items(filteredTasks, key = { it.id }) { task ->
+                items(
+                    items = filteredTasks,
+                    key = { it.id },
+                    contentType = { "task_item" }
+                ) { task ->
                     val isFirst = filteredTasks.firstOrNull()?.id == task.id
                     TaskItemCard(
                         task = task,
@@ -518,57 +539,37 @@ fun TaskItemCard(
     val isWontDo = task.isWontDo
     val isMarked = task.isCompleted || isCompleting
 
-    val cardBg by animateColorAsState(
-        targetValue = if (isWontDo) {
-            if (isDark) Color(0xFF2E1515) else Color(0xFFFEE8E8)
-        } else if (isMarked) {
-            if (isDark) Color(0xFF1E3827) else Color(0xFFE8F7ED)
-        } else if (task.isCompleted) {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = tween(durationMillis = 280),
-        label = "taskCardBg"
-    )
+    val cardBg = if (isWontDo) {
+        if (isDark) Color(0xFF2E1515) else Color(0xFFFEE8E8)
+    } else if (isMarked) {
+        if (isDark) Color(0xFF1E3827) else Color(0xFFE8F7ED)
+    } else {
+        MaterialTheme.colorScheme.surface
+    }
 
-    val cardBorderColor by animateColorAsState(
-        targetValue = if (isWontDo) {
-            Color(0xFFEF4444).copy(alpha = 0.65f)
-        } else if (isMarked) {
-            Color(0xFF4ADE80)
-        } else {
-            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
-        },
-        animationSpec = tween(durationMillis = 280),
-        label = "taskCardBorder"
-    )
+    val cardBorderColor = if (isWontDo) {
+        Color(0xFFEF4444).copy(alpha = 0.65f)
+    } else if (isMarked) {
+        Color(0xFF4ADE80)
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.28f)
+    }
 
-    val chkBg by animateColorAsState(
-        targetValue = if (isWontDo) {
-            Color(0xFFDC2626)
-        } else if (isMarked) {
-            Color(0xFF16A34A)
-        } else {
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "taskChkBg"
-    )
+    val chkBg = if (isWontDo) {
+        Color(0xFFDC2626)
+    } else if (isMarked) {
+        Color(0xFF16A34A)
+    } else {
+        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+    }
 
-    val animatedTitleColor by animateColorAsState(
-        targetValue = if (isWontDo) {
-            if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
-        } else if (isMarked) {
-            if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
-        } else if (task.isCompleted) {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = tween(durationMillis = 220),
-        label = "taskTitleColor"
-    )
+    val animatedTitleColor = if (isWontDo) {
+        if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    } else if (isMarked) {
+        if (isDark) Color(0xFF4ADE80) else Color(0xFF1B5E20)
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
 
     fun triggerComplete() {
         if (task.isCompleted) {
@@ -956,7 +957,7 @@ fun QuickAddTaskDialog(
         mutableStateOf(defaultAlertMode == com.example.data.local.ProfileDefaultsResolver.TASK_ALERT_DISRUPTIVE)
     }
     var syncToCalendarOverridden by remember { mutableStateOf(false) }
-    var syncToCalendar by remember(prefs, category) {
+    var syncToCalendar by remember(prefs) {
         mutableStateOf(prefs.isCategoryCalendarSyncEnabled(category))
     }
     var showMoreOptions by remember { mutableStateOf(false) }
@@ -1648,16 +1649,16 @@ fun EditTaskDialog(
     onConfirm: (Task) -> Unit
 ) {
     val context = LocalContext.current
-    var title by remember { mutableStateOf(task.title) }
-    var category by remember { mutableStateOf(task.category) }
-    var priority by remember { mutableStateOf(task.priority) }
-    var dueDateText by remember { mutableStateOf(task.dueDateText) }
-    var selectedTimestamp by remember { mutableStateOf(task.dueDateTimestamp) }
-    var reminderMinutesBefore by remember { mutableStateOf(task.reminderMinutesBefore) }
-    var customSoundUri by remember { mutableStateOf(task.customSoundUri) }
-    var loopAlarm by remember { mutableStateOf(task.loopAlarm) }
-    var isDisruptive by remember { mutableStateOf(task.isDisruptive) }
-    var syncToCalendar by remember { mutableStateOf(task.syncToCalendar) }
+    var title by remember(task.id) { mutableStateOf(task.title) }
+    var category by remember(task.id) { mutableStateOf(task.category) }
+    var priority by remember(task.id) { mutableStateOf(task.priority) }
+    var dueDateText by remember(task.id) { mutableStateOf(task.dueDateText) }
+    var selectedTimestamp by remember(task.id) { mutableStateOf(task.dueDateTimestamp) }
+    var reminderMinutesBefore by remember(task.id) { mutableStateOf(task.reminderMinutesBefore) }
+    var customSoundUri by remember(task.id) { mutableStateOf(task.customSoundUri) }
+    var loopAlarm by remember(task.id) { mutableStateOf(task.loopAlarm) }
+    var isDisruptive by remember(task.id) { mutableStateOf(task.isDisruptive) }
+    var syncToCalendar by remember(task.id) { mutableStateOf(task.syncToCalendar) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -1666,16 +1667,21 @@ fun EditTaskDialog(
     }
 
     fun openDateTimePicker() {
-        val currentCal = Calendar.getInstance()
+        val currentCal = Calendar.getInstance().apply {
+            selectedTimestamp?.takeIf { it > 0L }?.let { timeInMillis = it }
+        }
         DatePickerDialog(
             context,
             { _, year, month, dayOfMonth ->
-                val timeCal = Calendar.getInstance()
+                val timeCal = Calendar.getInstance().apply {
+                    selectedTimestamp?.takeIf { it > 0L }?.let { timeInMillis = it }
+                }
                 TimePickerDialog(
                     context,
                     { _, hourOfDay, minute ->
                         val picked = Calendar.getInstance().apply {
                             set(year, month, dayOfMonth, hourOfDay, minute, 0)
+                            set(Calendar.MILLISECOND, 0)
                         }
                         selectedTimestamp = picked.timeInMillis
                         dueDateText = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(picked.time)

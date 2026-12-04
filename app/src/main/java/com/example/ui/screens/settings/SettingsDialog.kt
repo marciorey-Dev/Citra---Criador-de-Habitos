@@ -231,11 +231,13 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(18.dp)
         ) {
             // ==================== 1. APARÊNCIA & INÍCIO ====================
-            item {
+            item(key = "header_appearance", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Palette,
                     title = "Aparência & Início"
                 )
+            }
+            item(key = "card_appearance", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -364,11 +366,13 @@ fun SettingsScreen(
             }
 
             // ==================== 2. DESEMPENHO & MODO LEVE ====================
-            item {
+            item(key = "header_performance", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Speed,
                     title = "Desempenho & Modo Leve"
                 )
+            }
+            item(key = "card_performance", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -475,11 +479,13 @@ fun SettingsScreen(
             }
 
             // ==================== 3. TIMER ARANCIA ====================
-            item {
+            item(key = "header_timer", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Timer,
                     title = "Timer Arancia"
                 )
+            }
+            item(key = "card_timer", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -593,11 +599,13 @@ fun SettingsScreen(
             }
 
             // ==================== 3. NOTIFICAÇÕES & SONS ====================
-            item {
+            item(key = "header_notifications", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Notifications,
                     title = "Notificações & Sons"
                 )
+            }
+            item(key = "card_notifications", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -678,17 +686,19 @@ fun SettingsScreen(
                         )
                     }
                 }
-
-                Spacer(modifier = Modifier.height(10.dp))
+            }
+            item(key = "alarm_diagnostics", contentType = "diagnostics_card") {
                 AbsoluteClockDiagnosticsCard()
             }
 
             // ==================== 4. TAREFAS & GOOGLE AGENDA ====================
-            item {
+            item(key = "header_calendar", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.EventAvailable,
                     title = "Tarefas & Google Agenda"
                 )
+            }
+            item(key = "card_calendar", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -896,11 +906,13 @@ fun SettingsScreen(
             }
 
             // ==================== 5. NOTAS & DOCUMENTOS ====================
-            item {
+            item(key = "header_notes", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Description,
                     title = "Notas & Documentos"
                 )
+            }
+            item(key = "card_notes", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -942,11 +954,13 @@ fun SettingsScreen(
             }
 
             // ==================== 6. FINANÇAS ====================
-            item {
+            item(key = "header_finances", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.AccountBalanceWallet,
                     title = "Finanças"
                 )
+            }
+            item(key = "card_finances", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),
@@ -1040,11 +1054,13 @@ fun SettingsScreen(
             }
 
             // ==================== 7. INÍCIO, TUTORIAIS & PERFIL ====================
-            item {
+            item(key = "header_home_profile", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.Tune,
                     title = "Início, Tutoriais & Perfil"
                 )
+            }
+            item(key = "card_home_profile", contentType = "settings_card") {
                 SettingsGroupCard {
                     Column(
                         modifier = Modifier.padding(14.dp),

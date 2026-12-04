@@ -323,7 +323,7 @@ object PaperNotePalette {
         val opt = if (useDocDefault) {
             when (note.resolvedDocumentType) {
                 NoteDocumentType.PDF -> pdfDefaultOption
-                NoteDocumentType.DOCX, NoteDocumentType.PPT -> docxDefaultOption
+                NoteDocumentType.DOCX -> docxDefaultOption
                 NoteDocumentType.EPUB -> epubDefaultOption
                 NoteDocumentType.MOBI -> mobiDefaultOption
                 NoteDocumentType.CBZ -> cbzDefaultOption
@@ -427,14 +427,22 @@ fun PaperNoteSurface(
     isPinned: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
+    val isLiteMode = com.example.util.LocalCitraLiteMode.current
     val shape = remember(cornerRadius, foldSize) { FoldedCornerShape(cornerRadius, foldSize) }
+    val shadowShape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
     Box(
         modifier = modifier
-            .shadow(
-                elevation = if (isPinned) 3.5.dp else 1.5.dp,
-                shape = shape,
-                clip = false
+            .then(
+                if (!isLiteMode) {
+                    Modifier.shadow(
+                        elevation = if (isPinned) 3.dp else 1.2.dp,
+                        shape = shadowShape,
+                        clip = false
+                    )
+                } else {
+                    Modifier
+                }
             )
             .border(
                 width = if (isPinned) 1.5.dp else 1.dp,

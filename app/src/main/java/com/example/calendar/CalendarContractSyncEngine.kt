@@ -22,10 +22,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
+import java.util.concurrent.ConcurrentHashMap
 
 object CalendarContractSyncEngine {
 
+    /** Google Calendar Tangerine / Citra default orange event color (#F4511E). */
+    const val DEFAULT_CITRA_EVENT_COLOR: Int = 0xFFF4511E.toInt()
+
     private val syncMutex = Mutex()
+    private val orangeColorKeyCache = ConcurrentHashMap<Long, String>()
+
+    private data class ExistingEventMeta(
+        val startMs: Long,
+        val isDeleted: Boolean,
+        val calendarId: Long
+    )
 
     fun hasCalendarPermissions(context: Context): Boolean {
         val readGranted = ContextCompat.checkSelfPermission(
@@ -65,6 +76,7 @@ object CalendarContractSyncEngine {
             )
             putExtra(CalendarContract.EXTRA_EVENT_BEGIN_TIME, startMs)
             putExtra(CalendarContract.EXTRA_EVENT_END_TIME, endMs)
+            putExtra(CalendarContract.Events.EVENT_COLOR, DEFAULT_CITRA_EVENT_COLOR)
             putExtra(CalendarContract.Events.HAS_ALARM, 1)
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
@@ -261,20 +273,30 @@ object CalendarContractSyncEngine {
         task: Task,
         prefs: PreferencesManager
     ): Task = withContext(Dispatchers.IO) {
-        if (!hasCalendarPermissions(context)) return@withContext task
+        syncMutex.withLock {
+            upsertTaskEventLocked(context, task, prefs)
+        }
+    }
+
+    private suspend fun upsertTaskEventLocked(
+        context: Context,
+        task: Task,
+        prefs: PreferencesManager
+    ): Task {
+        if (!hasCalendarPermissions(context)) return task
 
         if (!shouldSyncTaskToCalendar(task, prefs.calendarSyncEnabled.value)) {
             if (task.calendarEventId != null) {
-                deleteTaskEvent(context, task.calendarEventId)
-                return@withContext task.copy(
+                deleteTaskEventInternal(context, task.calendarEventId)
+                return task.copy(
                     calendarEventId = null,
                     lastCalendarSyncAt = System.currentTimeMillis()
                 )
             }
-            return@withContext task
+            return task
         }
 
-        val startMs = task.getEffectiveDueTimestamp() ?: return@withContext task
+        val startMs = task.getEffectiveDueTimestamp() ?: return task
         val durationMinutes = prefs.calendarDefaultDurationMinutes.value.coerceIn(10, 240)
         val endMs = startMs + durationMinutes * 60_000L
         val eventTitle = if (task.isCompleted && prefs.calendarMarkCompletedInTitle.value) {
@@ -293,34 +315,122 @@ object CalendarContractSyncEngine {
             put(CalendarContract.Events.DTEND, endMs)
             put(CalendarContract.Events.EVENT_TIMEZONE, TimeZone.getDefault().id)
             put(CalendarContract.Events.CUSTOM_APP_PACKAGE, context.packageName)
+            put(CalendarContract.Events.EVENT_COLOR, DEFAULT_CITRA_EVENT_COLOR)
             put(CalendarContract.Events.HAS_ALARM, if (shouldAlertInCalendar) 1 else 0)
         }
 
         try {
             val existingId = task.calendarEventId
             if (existingId != null && existingId > 0L) {
-                val updateUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId)
-                val updatedRows = context.contentResolver.update(updateUri, values, null, null)
-                if (updatedRows > 0) {
-                    syncEventReminders(context, existingId, task)
-                    return@withContext task.copy(lastCalendarSyncAt = now)
+                val meta = querySingleEventMeta(context, existingId)
+                if (meta != null && !meta.isDeleted) {
+                    val calIdForColor = meta.calendarId.takeIf { it > 0L } ?: resolveTargetCalendarId(context, prefs)
+                    if (calIdForColor != null) {
+                        resolveOrangeColorKeyForCalendar(context, calIdForColor)?.let { colorKey ->
+                            values.put(CalendarContract.Events.EVENT_COLOR_KEY, colorKey)
+                        }
+                    }
+                    val updateUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId)
+                    val updatedRows = context.contentResolver.update(updateUri, values, null, null)
+                    if (updatedRows > 0) {
+                        syncEventReminders(context, existingId, task)
+                        return task.copy(lastCalendarSyncAt = now)
+                    }
                 }
             }
 
-            val targetCalendarId = resolveTargetCalendarId(context, prefs) ?: return@withContext task
+            val targetCalendarId = resolveTargetCalendarId(context, prefs) ?: return task
             values.put(CalendarContract.Events.CALENDAR_ID, targetCalendarId)
+            resolveOrangeColorKeyForCalendar(context, targetCalendarId)?.let { colorKey ->
+                values.put(CalendarContract.Events.EVENT_COLOR_KEY, colorKey)
+            }
             val insertedUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
             val newId = insertedUri?.lastPathSegment?.toLongOrNull()
-            if (newId != null && newId > 0L) {
+            return if (newId != null && newId > 0L) {
                 syncEventReminders(context, newId, task)
                 task.copy(calendarEventId = newId, lastCalendarSyncAt = now)
             } else {
                 task
             }
         } catch (_: SecurityException) {
-            task
+            return task
         } catch (_: Exception) {
-            task
+            return task
+        }
+    }
+
+    internal fun findClosestOrangeColorKey(candidates: List<Pair<String, Int>>): String? {
+        if (candidates.isEmpty()) return null
+        val targetR = (DEFAULT_CITRA_EVENT_COLOR shr 16) and 0xFF
+        val targetG = (DEFAULT_CITRA_EVENT_COLOR shr 8) and 0xFF
+        val targetB = DEFAULT_CITRA_EVENT_COLOR and 0xFF
+
+        var bestKey: String? = null
+        var bestDistance = Long.MAX_VALUE
+        for ((key, colorInt) in candidates) {
+            if (key.isBlank()) continue
+            val r = (colorInt shr 16) and 0xFF
+            val g = (colorInt shr 8) and 0xFF
+            val b = colorInt and 0xFF
+            // Only accept warm orange/amber shades (high red, lower blue)
+            if (r < 160 || b > 140 || r <= b) continue
+            val dr = (r - targetR).toLong()
+            val dg = (g - targetG).toLong()
+            val db = (b - targetB).toLong()
+            val dist = dr * dr + dg * dg + db * db
+            if (dist < bestDistance) {
+                bestDistance = dist
+                bestKey = key
+            }
+        }
+        return bestKey
+    }
+
+    private fun resolveOrangeColorKeyForCalendar(context: Context, calendarId: Long): String? {
+        if (calendarId <= 0L || !hasReadCalendarPermission(context)) return null
+        orangeColorKeyCache[calendarId]?.let { return it }
+
+        return try {
+            var accountName = ""
+            var accountType = ""
+            context.contentResolver.query(
+                ContentUris.withAppendedId(CalendarContract.Calendars.CONTENT_URI, calendarId),
+                arrayOf(CalendarContract.Calendars.ACCOUNT_NAME, CalendarContract.Calendars.ACCOUNT_TYPE),
+                null,
+                null,
+                null
+            )?.use { c ->
+                if (c.moveToFirst()) {
+                    val nameIdx = c.getColumnIndex(CalendarContract.Calendars.ACCOUNT_NAME)
+                    val typeIdx = c.getColumnIndex(CalendarContract.Calendars.ACCOUNT_TYPE)
+                    if (nameIdx >= 0) accountName = c.getString(nameIdx).orEmpty()
+                    if (typeIdx >= 0) accountType = c.getString(typeIdx).orEmpty()
+                }
+            }
+            if (accountName.isBlank() || accountType.isBlank()) return null
+
+            val candidates = mutableListOf<Pair<String, Int>>()
+            context.contentResolver.query(
+                CalendarContract.Colors.CONTENT_URI,
+                arrayOf(CalendarContract.Colors.COLOR_KEY, CalendarContract.Colors.COLOR),
+                "${CalendarContract.Colors.COLOR_TYPE} = ? AND ${CalendarContract.Colors.ACCOUNT_NAME} = ? AND ${CalendarContract.Colors.ACCOUNT_TYPE} = ?",
+                arrayOf(CalendarContract.Colors.TYPE_EVENT.toString(), accountName, accountType),
+                null
+            )?.use { c ->
+                val keyIdx = c.getColumnIndex(CalendarContract.Colors.COLOR_KEY)
+                val colorIdx = c.getColumnIndex(CalendarContract.Colors.COLOR)
+                while (c.moveToNext()) {
+                    val k = if (keyIdx >= 0) c.getString(keyIdx).orEmpty() else ""
+                    val col = if (colorIdx >= 0) c.getInt(colorIdx) else 0
+                    if (k.isNotBlank()) candidates.add(k to col)
+                }
+            }
+
+            findClosestOrangeColorKey(candidates)?.also { resolved ->
+                orangeColorKeyCache[calendarId] = resolved
+            }
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -359,8 +469,16 @@ object CalendarContractSyncEngine {
         calendarEventId: Long?,
         fallbackTitle: String? = null
     ): Boolean = withContext(Dispatchers.IO) {
+        deleteTaskEventInternal(context, calendarEventId, fallbackTitle)
+    }
+
+    private fun deleteTaskEventInternal(
+        context: Context,
+        calendarEventId: Long?,
+        fallbackTitle: String? = null
+    ): Boolean {
         if (!hasCalendarPermissions(context)) {
-            return@withContext false
+            return false
         }
         var deleted = false
         if (calendarEventId != null && calendarEventId > 0L) {
@@ -390,7 +508,7 @@ object CalendarContractSyncEngine {
             } catch (_: SecurityException) {
             } catch (_: Exception) {}
         }
-        deleted
+        return deleted
     }
 
     suspend fun syncAllPendingAndTrackedTasks(
@@ -414,14 +532,14 @@ object CalendarContractSyncEngine {
                 // 1. Check if externally edited time in Google Calendar needs to be pulled back into Citra
                 val evId = currentTask.calendarEventId
                 if (evId != null && evId > 0L && currentTask.syncToCalendar && !currentTask.isWontDo) {
-                    val externalInfo = querySingleEventTime(context, evId)
+                    val externalInfo = querySingleEventMeta(context, evId)
                     if (externalInfo != null) {
-                        val (extStartMs, isDeleted) = externalInfo
-                        if (isDeleted) {
+                        if (externalInfo.isDeleted) {
                             currentTask = currentTask.copy(calendarEventId = null, lastCalendarSyncAt = System.currentTimeMillis())
                             taskDao.updateTask(currentTask)
                             continue
                         }
+                        val extStartMs = externalInfo.startMs
                         val localStartMs = currentTask.getEffectiveDueTimestamp()
                         if (extStartMs > 0L && localStartMs != null && kotlin.math.abs(extStartMs - localStartMs) > 60_000L) {
                             val newDueText = isoDateTimeFormat.format(Date(extStartMs))
@@ -443,7 +561,7 @@ object CalendarContractSyncEngine {
                         (!shouldSyncTaskToCalendar(currentTask, true) && currentTask.calendarEventId != null)
 
                 if (needsPushOrCleanup || currentTask.calendarEventId != null) {
-                    val updated = upsertTaskEvent(context, currentTask, prefs)
+                    val updated = upsertTaskEventLocked(context, currentTask, prefs)
                     if (updated != currentTask) {
                         taskDao.updateTask(updated)
                         syncedCount++
@@ -456,10 +574,11 @@ object CalendarContractSyncEngine {
         }
     }
 
-    private fun querySingleEventTime(context: Context, eventId: Long): Pair<Long, Boolean>? {
+    private fun querySingleEventMeta(context: Context, eventId: Long): ExistingEventMeta? {
         val projection = arrayOf(
             CalendarContract.Events.DTSTART,
-            CalendarContract.Events.DELETED
+            CalendarContract.Events.DELETED,
+            CalendarContract.Events.CALENDAR_ID
         )
         return try {
             val uri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, eventId)
@@ -467,11 +586,13 @@ object CalendarContractSyncEngine {
                 if (cursor.moveToFirst()) {
                     val startIdx = cursor.getColumnIndex(CalendarContract.Events.DTSTART)
                     val deletedIdx = cursor.getColumnIndex(CalendarContract.Events.DELETED)
+                    val calIdIdx = cursor.getColumnIndex(CalendarContract.Events.CALENDAR_ID)
                     val startMs = if (startIdx >= 0) cursor.getLong(startIdx) else 0L
                     val deleted = if (deletedIdx >= 0) cursor.getInt(deletedIdx) == 1 else false
-                    Pair(startMs, deleted)
+                    val calId = if (calIdIdx >= 0) cursor.getLong(calIdIdx) else -1L
+                    ExistingEventMeta(startMs = startMs, isDeleted = deleted, calendarId = calId)
                 } else {
-                    Pair(0L, true)
+                    ExistingEventMeta(startMs = 0L, isDeleted = true, calendarId = -1L)
                 }
             }
         } catch (_: Exception) {

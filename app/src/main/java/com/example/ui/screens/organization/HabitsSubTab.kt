@@ -85,17 +85,43 @@ fun HabitsSubTab(
     var habitToDelete by remember { mutableStateOf<Habit?>(null) }
 
     val todayStr = remember {
-        SimpleDateFormat("yyyy-MM-dd", Locale.getDefault()).format(Date())
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+    }
+
+    val weekDays = remember(todayStr) {
+        val list = ArrayList<Pair<String, String>>(7)
+        val cal = Calendar.getInstance()
+        cal.firstDayOfWeek = Calendar.SUNDAY
+        cal.set(Calendar.DAY_OF_WEEK, Calendar.SUNDAY)
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val dayLabels = arrayOf("D", "S", "T", "Q", "Q", "S", "S")
+        for (i in 0..6) {
+            list.add(Pair(dayLabels[i], sdf.format(cal.time)))
+            cal.add(Calendar.DAY_OF_MONTH, 1)
+        }
+        list
     }
 
     val todayLogsByHabitId = remember(habitLogs, todayStr) {
         habitLogs.filter { it.dateStr == todayStr }.associateBy { it.habitId }
     }
 
-    val pendingTodayCount = remember(habits, todayStr) {
-        habits.count { habit ->
-            habit.completedDatesCsv.split(",").none { it.trim() == todayStr }
+    val completedDatesByHabitId = remember(habits) {
+        habits.associate { habit ->
+            val set = if (habit.completedDatesCsv.isBlank()) {
+                emptySet()
+            } else {
+                habit.completedDatesCsv.split(",").mapNotNull {
+                    val trimmed = it.trim()
+                    if (trimmed.isEmpty()) null else trimmed
+                }.toSet()
+            }
+            habit.id to set
         }
+    }
+
+    val pendingTodayCount = remember(completedDatesByHabitId, todayStr) {
+        completedDatesByHabitId.values.count { !it.contains(todayStr) }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -107,7 +133,7 @@ fun HabitsSubTab(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // Cozy Encouragement Banner
-            item {
+            item(key = "habits_banner", contentType = "banner") {
                 val bannerBrush = Brush.horizontalGradient(
                     colors = listOf(
                         MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
@@ -174,7 +200,7 @@ fun HabitsSubTab(
             }
 
             if (habits.isEmpty()) {
-                item {
+                item(key = "habits_empty_state", contentType = "empty") {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -206,9 +232,13 @@ fun HabitsSubTab(
                     }
                 }
             } else {
-                items(habits, key = { it.id }) { habit ->
-                    val isDoneToday = habit.completedDatesCsv.split(",")
-                        .any { it.trim() == todayStr }
+                items(
+                    items = habits,
+                    key = { it.id },
+                    contentType = { "habit_card" }
+                ) { habit ->
+                    val completedSet = completedDatesByHabitId[habit.id] ?: emptySet()
+                    val isDoneToday = completedSet.contains(todayStr)
                     val isFirst = habits.firstOrNull()?.id == habit.id
                     val todayLog = todayLogsByHabitId[habit.id]
 
@@ -227,13 +257,16 @@ fun HabitsSubTab(
                             }
                         },
                         onEdit = { habitToEdit = habit },
-                        onDelete = { habitToDelete = habit }
+                        onDelete = { habitToDelete = habit },
+                        precomputedCompletedSet = completedSet,
+                        precomputedWeekDays = weekDays,
+                        precomputedTodayStr = todayStr
                     )
                 }
             }
 
             // Cozy Daily Quote Card
-            item {
+            item(key = "habits_daily_quote", contentType = "quote") {
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -354,7 +387,10 @@ fun HabitItemCard(
     onMarkAvoid: (Boolean) -> Unit = {},
     onOpenJournal: () -> Unit = {},
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    precomputedCompletedSet: Set<String>? = null,
+    precomputedWeekDays: List<Pair<String, String>>? = null,
+    precomputedTodayStr: String? = null
 ) {
     val variant = habit.resolvedVariant
     val isRelapsedToday = variant == HabitVariant.AVOID && todayLog?.status == HabitLog.STATUS_RELAPSED
@@ -486,36 +522,40 @@ fun HabitItemCard(
                         }
                     }
 
-                    val (statusBg, statusDot, statusText, statusFg) = when {
-                        isRelapsedToday -> listOf(
-                            MaterialTheme.colorScheme.errorContainer,
-                            MaterialTheme.colorScheme.error,
-                            "Recaída",
-                            MaterialTheme.colorScheme.onErrorContainer
-                        )
-                        isDoneToday -> listOf(
-                            if (isDark) Color(0xFF1F3B27) else Color(0xFFE8F6EB),
-                            Color(0xFF2E7D32),
-                            if (variant == HabitVariant.AVOID) "Dia limpo" else "Concluído",
-                            if (isDark) Color(0xFFA7F3D0) else Color(0xFF1B5E20)
-                        )
-                        isExpiredToday -> listOf(
-                            if (isDark) Color(0xFF3E221D) else Color(0xFFFCEEE9),
-                            Color(0xFFD84315),
-                            "Expirado",
-                            if (isDark) Color(0xFFFFB4A1) else Color(0xFFB73812)
-                        )
-                        else -> listOf(
-                            if (isDark) DarkSurfaceContainerHigh else Color(0xFFFFF4E6),
-                            Color(0xFFEA7A1E),
-                            "Pendente hoje",
-                            if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFB45309)
-                        )
+                    val statusBg: Color
+                    val statusDot: Color
+                    val statusText: String
+                    val statusFg: Color
+                    when {
+                        isRelapsedToday -> {
+                            statusBg = MaterialTheme.colorScheme.errorContainer
+                            statusDot = MaterialTheme.colorScheme.error
+                            statusText = "Recaída"
+                            statusFg = MaterialTheme.colorScheme.onErrorContainer
+                        }
+                        isDoneToday -> {
+                            statusBg = if (isDark) Color(0xFF1F3B27) else Color(0xFFE8F6EB)
+                            statusDot = Color(0xFF2E7D32)
+                            statusText = if (variant == HabitVariant.AVOID) "Dia limpo" else "Concluído"
+                            statusFg = if (isDark) Color(0xFFA7F3D0) else Color(0xFF1B5E20)
+                        }
+                        isExpiredToday -> {
+                            statusBg = if (isDark) Color(0xFF3E221D) else Color(0xFFFCEEE9)
+                            statusDot = Color(0xFFD84315)
+                            statusText = "Expirado"
+                            statusFg = if (isDark) Color(0xFFFFB4A1) else Color(0xFFB73812)
+                        }
+                        else -> {
+                            statusBg = if (isDark) DarkSurfaceContainerHigh else Color(0xFFFFF4E6)
+                            statusDot = Color(0xFFEA7A1E)
+                            statusText = "Pendente hoje"
+                            statusFg = if (isDark) MaterialTheme.colorScheme.onSurfaceVariant else Color(0xFFB45309)
+                        }
                     }
 
                     Surface(
                         shape = CircleShape,
-                        color = statusBg as Color
+                        color = statusBg
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
@@ -664,7 +704,7 @@ fun HabitItemCard(
                     val target = habit.targetValue.coerceAtLeast(1)
                     val progress = (todayLog?.progressValue ?: 0).coerceAtLeast(0)
                     val rawRatio = (progress.toFloat() / target.toFloat()).coerceIn(0f, 1f)
-                    val animatedRatio by animateFloatAsState(targetValue = rawRatio, label = "numericProgress")
+                    val animatedRatio = rawRatio
                     val unitLabel = habit.unit.trim().ifBlank { "un." }
                     val step = habit.stepValue.coerceAtLeast(1)
                     val bonusAmount = (progress - target).coerceAtLeast(0)
@@ -792,7 +832,7 @@ fun HabitItemCard(
                     val targetMin = habit.targetValue.coerceAtLeast(1)
                     val elapsedMin = maxOf(todayLog?.focusedMinutes ?: 0, todayLog?.progressValue ?: 0).coerceAtLeast(0)
                     val rawRatio = (elapsedMin.toFloat() / targetMin.toFloat()).coerceIn(0f, 1f)
-                    val animatedRatio by animateFloatAsState(targetValue = rawRatio, label = "timedProgress")
+                    val animatedRatio = rawRatio
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Surface(
@@ -950,10 +990,10 @@ fun HabitItemCard(
             }
 
             // 4. Footer Row: Thin Divider + "Frequência semanal" + Compact Day Circles (D S T Q Q S S)
-            val completedSet = remember(habit.completedDatesCsv) {
+            val completedSet = precomputedCompletedSet ?: remember(habit.completedDatesCsv) {
                 habit.completedDatesCsv.split(",").map { it.trim() }.toSet()
             }
-            val weekDays = remember {
+            val weekDays = precomputedWeekDays ?: remember {
                 val list = mutableListOf<Pair<String, String>>()
                 val cal = Calendar.getInstance()
                 cal.firstDayOfWeek = Calendar.SUNDAY
@@ -966,7 +1006,7 @@ fun HabitItemCard(
                 }
                 list
             }
-            val todaySdf = remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
+            val todaySdf = precomputedTodayStr ?: remember { SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date()) }
 
             HorizontalDivider(
                 thickness = 0.8.dp,

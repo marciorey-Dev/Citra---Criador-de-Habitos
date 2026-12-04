@@ -185,10 +185,6 @@ object ExternalDocumentUriHelper {
             mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document" ||
                 mime == "application/vnd.ms-word.document.macroEnabled.12" ||
                 name.endsWith(".docx") -> NoteDocumentType.DOCX
-            mime == "application/vnd.ms-powerpoint" ||
-                mime == "application/vnd.openxmlformats-officedocument.presentationml.presentation" ||
-                name.endsWith(".ppt") ||
-                name.endsWith(".pptx") -> NoteDocumentType.PPT
             mime == "application/epub+zip" ||
                 name.endsWith(".epub") -> NoteDocumentType.EPUB
             mime == "application/x-mobipocket-ebook" ||

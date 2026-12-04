@@ -88,26 +88,30 @@ object ObsidianMarkdownEngine {
 
     fun findCursorLine(text: String, cursorOffset: Int): CursorLineInfo {
         if (text.isEmpty()) return CursorLineInfo(0, 0, 0, "")
-        val safeCursor = cursorOffset.coerceIn(0, text.length)
-        var lineStart = 0
-        var lineIndex = 0
         val len = text.length
-        while (lineStart <= len) {
-            val nl = text.indexOf('\n', lineStart)
-            val lineEnd = if (nl == -1) len else nl
-            if (safeCursor in lineStart..lineEnd || (nl == -1 && safeCursor >= lineEnd)) {
-                return CursorLineInfo(
-                    lineIndex = lineIndex,
-                    lineStart = lineStart,
-                    lineEnd = lineEnd,
-                    lineContent = text.substring(lineStart, lineEnd)
-                )
-            }
-            if (nl == -1) break
-            lineStart = nl + 1
-            lineIndex++
+        val safeCursor = cursorOffset.coerceIn(0, len)
+        val lineStart = if (safeCursor == 0) {
+            0
+        } else {
+            val prevNl = text.lastIndexOf('\n', safeCursor - 1)
+            if (prevNl == -1) 0 else prevNl + 1
         }
-        return CursorLineInfo(0, 0, len, text)
+        val nextNl = text.indexOf('\n', lineStart)
+        val lineEnd = if (nextNl == -1) len else nextNl
+        var lineIndex = 0
+        var scanPos = 0
+        while (scanPos < lineStart) {
+            val nl = text.indexOf('\n', scanPos)
+            if (nl == -1 || nl >= lineStart) break
+            lineIndex++
+            scanPos = nl + 1
+        }
+        return CursorLineInfo(
+            lineIndex = lineIndex,
+            lineStart = lineStart,
+            lineEnd = lineEnd,
+            lineContent = text.substring(lineStart, lineEnd)
+        )
     }
 
     /**
@@ -130,21 +134,26 @@ object ObsidianMarkdownEngine {
             val textLen = text.length
             val builder = AnnotatedString.Builder(text)
             val cursor = if (hasSelection) selection.start.coerceIn(0, textLen) else 0
-            val cursorLine = if (hasSelection) findCursorLine(text, cursor) else CursorLineInfo(-1, 0, 0, "")
 
             val isHugeDoc = textLen > LARGE_DOC_CHAR_THRESHOLD
             val windowStart = if (hasSelection) (cursor - CURSOR_WINDOW_CHARS).coerceAtLeast(0) else 0
             val windowEnd = if (hasSelection) (cursor + CURSOR_WINDOW_CHARS).coerceAtMost(textLen) else minOf(textLen, CURSOR_WINDOW_CHARS)
             val spanCounter = intArrayOf(0)
 
-            var lineStart = 0
+            var lineStart = if (isHugeDoc && windowStart > 0) {
+                val prevNl = text.lastIndexOf('\n', windowStart - 1)
+                if (prevNl == -1) 0 else prevNl + 1
+            } else {
+                0
+            }
             var idx = 0
             while (lineStart <= textLen) {
+                if (isHugeDoc && lineStart > windowEnd) break
                 val nl = text.indexOf('\n', lineStart)
                 val lineEnd = if (nl == -1) textLen else nl
                 val contentEnd = if (lineEnd > lineStart && text[lineEnd - 1] == '\r') lineEnd - 1 else lineEnd
 
-                val isActive = (idx == cursorLine.lineIndex)
+                val isActive = hasSelection && (cursor in lineStart..lineEnd)
                 var indentEnd = lineStart
                 while (indentEnd < contentEnd && text[indentEnd].isWhitespace()) {
                     indentEnd++
@@ -259,7 +268,9 @@ object ObsidianMarkdownEngine {
                         trimmedPreview.startsWith("```") ||
                             trimmedPreview.startsWith("$$") ||
                             trimmedPreview.startsWith("\\[") ||
-                            com.example.util.LatexFormulaRenderer.isLatexLine(text.substring(indentEnd, contentEnd)) -> {
+                            ((text.indexOf('\\', indentEnd).let { it in indentEnd until contentEnd } ||
+                                text.indexOf('$', indentEnd).let { it in indentEnd until contentEnd }) &&
+                                com.example.util.LatexFormulaRenderer.isLatexLine(text.substring(indentEnd, contentEnd))) -> {
                             safeAddStyle(
                                 builder,
                                 SpanStyle(
@@ -1085,7 +1096,9 @@ object ObsidianMarkdownEngine {
      * so that interactive widgets (WhatsApp player, resizable side-by-side images) can be shown.
      */
     fun parseMediaTokens(markdown: String): List<MediaTokenInfo> {
-        if (markdown.isEmpty() || markdown.indexOf('[') == -1) {
+        if (markdown.isEmpty() ||
+            (!markdown.contains("![") && !markdown.contains("[audio:", ignoreCase = true))
+        ) {
             return emptyList()
         }
         return try {

@@ -762,8 +762,20 @@ class MainActivity : ComponentActivity() {
                                             onOpenAchievements = { showAchievementsDialog = true },
                                             onOpenBackup = { showBackupDialog = true },
                                             onOpenCredits = { showCreditsDialog = true },
-                                            onOpenNotesTrash = { viewModel.triggerOpenNotesTrash() },
-                                            onOpenArchivedNotes = { viewModel.triggerOpenArchivedNotes() }
+                                            onOpenNotesTrash = {
+                                                val notesIdx = screens.indexOf(Screen.Notes)
+                                                if (notesIdx >= 0 && pagerState.currentPage != notesIdx) {
+                                                    coroutineScope.launch { pagerState.scrollToPage(notesIdx) }
+                                                }
+                                                viewModel.triggerOpenNotesTrash()
+                                            },
+                                            onOpenArchivedNotes = {
+                                                val notesIdx = screens.indexOf(Screen.Notes)
+                                                if (notesIdx >= 0 && pagerState.currentPage != notesIdx) {
+                                                    coroutineScope.launch { pagerState.scrollToPage(notesIdx) }
+                                                }
+                                                viewModel.triggerOpenArchivedNotes()
+                                            }
                                         )
                                     }
                                 }
@@ -847,8 +859,20 @@ class MainActivity : ComponentActivity() {
                                             onOpenAchievements = { showAchievementsDialog = true },
                                             onOpenBackup = { showBackupDialog = true },
                                             onOpenCredits = { showCreditsDialog = true },
-                                            onOpenNotesTrash = { viewModel.triggerOpenNotesTrash() },
-                                            onOpenArchivedNotes = { viewModel.triggerOpenArchivedNotes() }
+                                            onOpenNotesTrash = {
+                                                val notesIdx = screens.indexOf(Screen.Notes)
+                                                if (notesIdx >= 0 && pagerState.currentPage != notesIdx) {
+                                                    coroutineScope.launch { pagerState.scrollToPage(notesIdx) }
+                                                }
+                                                viewModel.triggerOpenNotesTrash()
+                                            },
+                                            onOpenArchivedNotes = {
+                                                val notesIdx = screens.indexOf(Screen.Notes)
+                                                if (notesIdx >= 0 && pagerState.currentPage != notesIdx) {
+                                                    coroutineScope.launch { pagerState.scrollToPage(notesIdx) }
+                                                }
+                                                viewModel.triggerOpenArchivedNotes()
+                                            }
                                         )
                                     },
                                     colors = TopAppBarDefaults.topAppBarColors(
@@ -972,7 +996,7 @@ class MainActivity : ComponentActivity() {
                         .fillMaxSize()
                         .padding(innerPadding)
                 ) {
-                    if (processedAppBgBitmap != null) {
+                    if (processedAppBgBitmap != null && !isNoteEditorOpen) {
                         Image(
                             bitmap = processedAppBgBitmap!!.asImageBitmap(),
                             contentDescription = null,
@@ -994,6 +1018,7 @@ class MainActivity : ComponentActivity() {
                         screens.getOrNull(pagerState.currentPage) == Screen.Timer
                     HorizontalPager(
                         state = pagerState,
+                        beyondViewportPageCount = 0,
                         userScrollEnabled = !isNoteEditorOpen && !isTimerLockedFromSwipe,
                         modifier = Modifier.fillMaxSize()
                     ) { page ->

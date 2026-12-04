@@ -72,7 +72,7 @@ val Fb2SheetAccentColor = Color(0xFF0891B2)
 
 fun accentColorForDocType(docType: NoteDocumentType): Color = when (docType) {
     NoteDocumentType.PDF -> PdfSheetAccentColor
-    NoteDocumentType.DOCX, NoteDocumentType.PPT -> DocxSheetAccentColor
+    NoteDocumentType.DOCX -> DocxSheetAccentColor
     NoteDocumentType.EPUB -> EpubSheetAccentColor
     NoteDocumentType.MOBI -> MobiSheetAccentColor
     NoteDocumentType.CBZ -> CbzSheetAccentColor
@@ -194,8 +194,8 @@ object DocumentCardPreviewCache {
                                 val targetW = if (isLite) 220 else 300
                                 val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
                                 val targetH = (targetW * ratio).toInt().coerceIn(160, if (isLite) 320 else 440)
-                                val cfg = if (isLite) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-                                val bmp = Bitmap.createBitmap(targetW, targetH, cfg)
+                                // Android PdfRenderer.Page.render strictly requires Bitmap.Config.ARGB_8888
+                                val bmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                                 bmp.eraseColor(AndroidColor.WHITE)
                                 page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                                 bmp
