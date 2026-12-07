@@ -125,6 +125,18 @@ interface FinanceDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertWallets(wallets: List<FinanceWallet>)
 
+    @Query("SELECT * FROM finance_wallets WHERE id = :id LIMIT 1")
+    suspend fun getWalletById(id: String): FinanceWallet?
+
+    @Query("UPDATE finance_entries SET walletName = :newName WHERE LOWER(walletName) = LOWER(:oldName)")
+    suspend fun renameWalletInEntries(oldName: String, newName: String)
+
+    @Query("UPDATE finance_budgets SET walletName = :newName WHERE LOWER(walletName) = LOWER(:oldName)")
+    suspend fun renameWalletInBudgets(oldName: String, newName: String)
+
+    @Query("UPDATE finance_recurring_rules SET walletName = :newName WHERE LOWER(walletName) = LOWER(:oldName)")
+    suspend fun renameWalletInRecurringRules(oldName: String, newName: String)
+
     @Query("DELETE FROM finance_wallets WHERE id = :id")
     suspend fun deleteWalletById(id: String)
 

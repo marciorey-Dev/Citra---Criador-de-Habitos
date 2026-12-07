@@ -3862,7 +3862,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveFinanceWallet(wallet: FinanceWallet) {
         viewModelScope.launch(Dispatchers.IO) {
-            database.financeDao().insertWallet(wallet.copy(updatedAt = System.currentTimeMillis()))
+            val dao = database.financeDao()
+            val existing = dao.getWalletById(wallet.id)
+            if (existing != null && existing.name != wallet.name) {
+                dao.renameWalletInEntries(existing.name, wallet.name)
+                dao.renameWalletInBudgets(existing.name, wallet.name)
+                dao.renameWalletInRecurringRules(existing.name, wallet.name)
+            }
+            dao.insertWallet(wallet.copy(updatedAt = System.currentTimeMillis()))
         }
     }
 

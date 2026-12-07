@@ -47,27 +47,30 @@ fun FinanceWalletsDialog(
     onDismiss: () -> Unit,
     onSaveWallet: (FinanceWallet) -> Unit,
     onDeleteWallet: (FinanceWallet) -> Unit,
-    onTransfer: (fromWallet: String, toWallet: String, amountMinor: Long, currencyCode: String) -> Unit
+    onTransfer: (fromWallet: String, toWallet: String, amountMinor: Long, currencyCode: String) -> Unit,
+    onSelectWallet: ((FinanceWallet) -> Unit)? = null
 ) {
-    var showAddWallet by remember { mutableStateOf(false) }
-    var newName by remember { mutableStateOf("") }
-    var newType by remember { mutableStateOf(FinanceWalletType.CASH) }
-    var newInitialText by remember { mutableStateOf("0") }
+    var showWalletEditor by remember { mutableStateOf(false) }
+    var editingWallet by remember { mutableStateOf<FinanceWallet?>(null) }
 
-    var fromWallet by remember(wallets) { mutableStateOf(wallets.firstOrNull()?.name ?: "Carteira Principal") }
+    var fromWallet by remember(wallets) { mutableStateOf(wallets.firstOrNull()?.name ?: "Principal") }
     var toWallet by remember(wallets) { mutableStateOf(wallets.getOrNull(1)?.name ?: wallets.firstOrNull()?.name ?: "") }
     var fromMenuExpanded by remember { mutableStateOf(false) }
     var toMenuExpanded by remember { mutableStateOf(false) }
     var transferAmountText by remember { mutableStateOf("") }
 
-    fun walletBalance(w: FinanceWallet): Long {
-        val net = entries.filter { !it.isPlanned && it.walletName.equals(w.name, ignoreCase = true) }
-            .sumOf { if (it.type == FinanceEntryType.INCOME.id) it.totalAmountMinor else -it.totalAmountMinor }
-        return w.initialBalanceMinor + net
-    }
+    fun walletBalance(w: FinanceWallet): Long =
+        computeWalletBalanceMinor(w, entries, exchangeRates)
 
-    val totalConsolidatedMinor = remember(wallets, entries) {
-        wallets.sumOf { walletBalance(it) }
+    val totalConsolidatedMinor = remember(wallets, entries, exchangeRates, defaultCurrency) {
+        wallets.sumOf { w ->
+            convertFinanceMinorUnits(
+                walletBalance(w),
+                w.currencyCode,
+                defaultCurrency.code,
+                exchangeRates
+            )
+        }
     }
 
     val recentMovements = remember(entries) {
@@ -233,7 +236,10 @@ fun FinanceWalletsDialog(
                                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Button(
-                                        onClick = { showAddWallet = !showAddWallet },
+                                        onClick = {
+                                            editingWallet = null
+                                            showWalletEditor = true
+                                        },
                                         shape = RoundedCornerShape(22.dp),
                                         colors = ButtonDefaults.buttonColors(
                                             containerColor = MaterialTheme.colorScheme.primary,
@@ -281,74 +287,6 @@ fun FinanceWalletsDialog(
                                                 color = MaterialTheme.colorScheme.onSurface
                                             )
                                         }
-                                    }
-                                }
-                            }
-                        }
-                    }
-
-                    // Inline Add Wallet Form
-                    if (showAddWallet) {
-                        item {
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Text("Adicionar Carteira", fontWeight = FontWeight.ExtraBold, fontSize = 15.sp)
-                                    OutlinedTextField(
-                                        value = newName,
-                                        onValueChange = { newName = it },
-                                        label = { Text("Nome (ex.: Conta BAI, Multicaixa)") },
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        FinanceWalletType.entries.forEach { wt ->
-                                            FilterChip(
-                                                selected = newType == wt,
-                                                onClick = { newType = wt },
-                                                label = { Text(wt.label, fontSize = 11.5.sp) }
-                                            )
-                                        }
-                                    }
-                                    OutlinedTextField(
-                                        value = newInitialText,
-                                        onValueChange = { newInitialText = it },
-                                        label = { Text("Saldo inicial (${defaultCurrency.symbol})") },
-                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                                        singleLine = true,
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp)
-                                    )
-                                    Button(
-                                        onClick = {
-                                            val trimmed = newName.trim()
-                                            if (trimmed.isNotEmpty()) {
-                                                val initMinor = parseDecimalToMinorUnits(newInitialText) ?: 0L
-                                                onSaveWallet(
-                                                    FinanceWallet(
-                                                        name = trimmed,
-                                                        type = newType.id,
-                                                        currencyCode = defaultCurrency.code,
-                                                        initialBalanceMinor = initMinor
-                                                    )
-                                                )
-                                                newName = ""
-                                                newInitialText = "0"
-                                                showAddWallet = false
-                                            }
-                                        },
-                                        modifier = Modifier.fillMaxWidth(),
-                                        shape = RoundedCornerShape(14.dp)
-                                    ) {
-                                        Text("Guardar carteira", fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -404,17 +342,34 @@ fun FinanceWalletsDialog(
                         val sharePctText = String.format(Locale.US, "%.1f%%", shareFraction * 100f)
 
                         val statusLabel = when {
+                            wallet.isGoalWallet -> "⚑ Meta"
                             wallet.isDefault -> "• Padrão"
                             wallet.type == FinanceWalletType.CASH.id -> "Em Mãos"
-                            else -> "⚑ Meta Ativa"
+                            else -> FinanceWalletType.fromId(wallet.type).label
                         }
-                        val statusColor = if (wallet.isDefault) GreenAccent else MaterialTheme.colorScheme.primary
+                        val statusColor = when {
+                            wallet.isGoalWallet -> MaterialTheme.colorScheme.primary
+                            wallet.isDefault -> GreenAccent
+                            else -> MaterialTheme.colorScheme.primary
+                        }
 
                         Surface(
                             shape = RoundedCornerShape(22.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                            modifier = Modifier.fillMaxWidth()
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(22.dp))
+                                .then(
+                                    if (onSelectWallet != null) {
+                                        Modifier.clickable {
+                                            onSelectWallet(wallet)
+                                            onDismiss()
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
                         ) {
                             Column(
                                 modifier = Modifier.padding(16.dp),
@@ -431,11 +386,7 @@ fun FinanceWalletsDialog(
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
-                                            imageVector = when (FinanceWalletType.fromId(wallet.type)) {
-                                                FinanceWalletType.CASH -> Icons.Default.Payments
-                                                FinanceWalletType.BANK -> Icons.Default.AccountBalance
-                                                FinanceWalletType.MOBILE -> Icons.Default.PhoneAndroid
-                                            },
+                                            imageVector = walletIconFor(wallet),
                                             contentDescription = null,
                                             tint = walletColor,
                                             modifier = Modifier.size(22.dp)
@@ -478,6 +429,21 @@ fun FinanceWalletsDialog(
                                         )
                                     }
 
+                                    IconButton(
+                                        onClick = {
+                                            editingWallet = wallet
+                                            showWalletEditor = true
+                                        },
+                                        modifier = Modifier.size(34.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Default.Edit,
+                                            contentDescription = "Editar carteira",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+
                                     if (!wallet.isDefault) {
                                         IconButton(
                                             onClick = { onDeleteWallet(wallet) },
@@ -493,15 +459,42 @@ fun FinanceWalletsDialog(
                                     }
                                 }
 
-                                LinearProgressIndicator(
-                                    progress = { shareFraction },
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(6.dp)
-                                        .clip(RoundedCornerShape(3.dp)),
-                                    color = walletColor,
-                                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                                )
+                                if (wallet.isGoalWallet && wallet.goalTargetMinor > 0L) {
+                                    val goalFraction = (bal.toFloat() / wallet.goalTargetMinor.toFloat()).coerceIn(0f, 1f)
+                                    val missing = (wallet.goalTargetMinor - bal).coerceAtLeast(0L)
+                                    GoalThemeProgressBar(progress = goalFraction, height = 7.dp)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = if (missing == 0L) {
+                                                "Meta atingida!"
+                                            } else {
+                                                "Falta ${formatFinanceAmount(missing, curr, hideValues)}"
+                                            },
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (missing == 0L) GreenAccent else MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                        Text(
+                                            text = "Meta: ${formatFinanceAmount(wallet.goalTargetMinor, curr, hideValues)}",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = GreenAccent
+                                        )
+                                    }
+                                } else {
+                                    LinearProgressIndicator(
+                                        progress = { shareFraction },
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(6.dp)
+                                            .clip(RoundedCornerShape(3.dp)),
+                                        color = walletColor,
+                                        trackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                                    )
+                                }
 
                                 val reservedForWallet = remember(budgets, wallet, exchangeRates) {
                                     budgets
@@ -982,6 +975,20 @@ fun FinanceWalletsDialog(
                 }
             }
         }
+    }
+
+    if (showWalletEditor) {
+        FinanceWalletEditorDialog(
+            existingWallet = editingWallet,
+            defaultCurrency = defaultCurrency,
+            onDismiss = {
+                showWalletEditor = false
+                editingWallet = null
+            },
+            onSaveWallet = { wallet ->
+                onSaveWallet(wallet)
+            }
+        )
     }
 }
 

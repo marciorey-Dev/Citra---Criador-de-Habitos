@@ -56,6 +56,7 @@ fun FinanceEntryEditorDialog(
     categories: List<FinanceCategory>,
     allCategories: List<FinanceCategory>,
     wallets: List<FinanceWallet> = emptyList(),
+    defaultWalletNameOverride: String? = null,
     initialIsPlanned: Boolean = false,
     initialDateMillis: Long = System.currentTimeMillis(),
     onDismiss: () -> Unit,
@@ -120,7 +121,11 @@ fun FinanceEntryEditorDialog(
     }
     var currencyExpanded by remember { mutableStateOf(false) }
 
-    val defaultWalletName = remember(wallets) { wallets.firstOrNull()?.name ?: "Carteira Principal" }
+    val defaultWalletName = remember(wallets, defaultWalletNameOverride) {
+        defaultWalletNameOverride?.takeIf { it.isNotBlank() }
+            ?: wallets.firstOrNull()?.name
+            ?: "Principal"
+    }
     var walletName by remember(stateKey) { mutableStateOf(existingEntry?.walletName ?: defaultWalletName) }
     var isPlanned by remember(stateKey) { mutableStateOf(existingEntry?.isPlanned ?: initialIsPlanned) }
     var priority by remember(stateKey) {
@@ -145,7 +150,7 @@ fun FinanceEntryEditorDialog(
     var showManageCategories by remember { mutableStateOf(false) }
 
     // Progressive disclosure: collapsed for quick registration unless editing an item with secondary data
-    val hasAdvancedData = remember(existingEntry, defaultCurrencyCode, defaultWalletName, initialIsPlanned) {
+    val hasAdvancedData = remember(existingEntry, defaultCurrencyCode, initialIsPlanned) {
         initialIsPlanned || (existingEntry != null && (
             existingEntry.comment.isNotBlank() ||
                 existingEntry.unitPriceMinor != null ||
@@ -153,8 +158,7 @@ fun FinanceEntryEditorDialog(
                 !existingEntry.attachmentUri.isNullOrBlank() ||
                 existingEntry.isPlanned ||
                 !existingEntry.currencyCode.equals(defaultCurrencyCode, ignoreCase = true) ||
-                FinancePriority.fromId(existingEntry.priority) != FinancePriority.MANDATORY ||
-                !existingEntry.walletName.equals(defaultWalletName, ignoreCase = true)
+                FinancePriority.fromId(existingEntry.priority) != FinancePriority.MANDATORY
             ))
     }
     var showMoreOptions by remember(stateKey) { mutableStateOf(hasAdvancedData) }
@@ -386,7 +390,68 @@ fun FinanceEntryEditorDialog(
                             .testTag("finance_entry_name_input")
                     )
 
-                    // 4. Category Chips + Discrete Manage Button
+                    // 4. Wallet selector right after Name
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            text = "Carteira *",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                        if (wallets.isNotEmpty()) {
+                            LazyRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.testTag("finance_entry_wallet_selector")
+                            ) {
+                                items(wallets, key = { it.id }) { w ->
+                                    val isSelected = walletName.equals(w.name, ignoreCase = true)
+                                    val wColor = Color(w.colorHex)
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = { walletName = w.name },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = walletIconFor(w),
+                                                contentDescription = null,
+                                                tint = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else wColor,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        },
+                                        label = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(w.name, fontSize = 12.5.sp)
+                                                if (w.isGoalWallet) {
+                                                    Spacer(modifier = Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "• Meta",
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = if (isSelected) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
+                                        },
+                                        modifier = Modifier.testTag("finance_entry_wallet_chip_${w.id}")
+                                    )
+                                }
+                            }
+                        } else {
+                            OutlinedTextField(
+                                value = walletName,
+                                onValueChange = { walletName = it },
+                                label = { Text("Nome da carteira") },
+                                leadingIcon = {
+                                    Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
+                                },
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("finance_entry_wallet_input")
+                            )
+                        }
+                    }
+
+                    // 5. Category Chips + Discrete Manage Button
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -462,7 +527,7 @@ fun FinanceEntryEditorDialog(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "$formattedDateSummary · $walletName" + if (isPlanned) " · Planeado" else "",
+                                    text = formattedDateSummary + if (isPlanned) " · Planeado" else "",
                                     fontSize = 11.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1
@@ -591,39 +656,7 @@ fun FinanceEntryEditorDialog(
                                 }
                             }
 
-                            // 3. Unified Wallet selector (no duplicate Wallet fields)
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Carteira",
-                                    fontWeight = FontWeight.SemiBold,
-                                    fontSize = 13.5.sp
-                                )
-                                if (wallets.isNotEmpty()) {
-                                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                        items(wallets, key = { it.id }) { w ->
-                                            FilterChip(
-                                                selected = walletName.equals(w.name, ignoreCase = true),
-                                                onClick = { walletName = w.name },
-                                                label = { Text(w.name, fontSize = 12.sp) }
-                                            )
-                                        }
-                                    }
-                                } else {
-                                    OutlinedTextField(
-                                        value = walletName,
-                                        onValueChange = { walletName = it },
-                                        label = { Text("Nome da carteira") },
-                                        leadingIcon = {
-                                            Icon(Icons.Default.AccountBalanceWallet, contentDescription = null, modifier = Modifier.size(18.dp))
-                                        },
-                                        singleLine = true,
-                                        shape = RoundedCornerShape(14.dp),
-                                        modifier = Modifier.fillMaxWidth()
-                                    )
-                                }
-                            }
-
-                            // 4. Unified Currency selector (no duplicate Currency fields)
+                            // 3. Unified Currency selector (no duplicate Currency fields)
                             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text(
                                     text = "Moeda",

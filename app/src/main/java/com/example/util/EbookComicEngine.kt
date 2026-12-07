@@ -46,6 +46,12 @@ data class EbookDocument(
     val pages: List<EbookPageContent>
 )
 
+data class EbookHeadingEntry(
+    val title: String,
+    val level: Int,
+    val pageIndex: Int
+)
+
 /**
  * Pure Kotlin reader engine for EPUB, MOBI/AZW, CBZ, and FB2 formats.
  * Paginates books into A4-like white sheets (and preserves image pages for covers/comics)
@@ -910,6 +916,54 @@ object EbookComicEngine {
         return sb.toString().trim().ifBlank { "# ${document.title}\n\n*(Conteúdo sem texto extraível)*" }
     }
 
+    private val CHAPTER_LINE_REGEX = Regex(
+        "^(?:Cap[íi]tulo|Chapter|Parte|Part|Livro|Book|Pr[óo]logo|Prologue|Introdu[çc][ãa]o|Ep[íi]logo|Epilogue|Se[çc][ãa]o|Section)\\b.{0,60}$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun extractHeadings(document: EbookDocument): List<EbookHeadingEntry> {
+        val explicit = mutableListOf<EbookHeadingEntry>()
+        document.pages.forEachIndexed { pageIdx, page ->
+            if (page is EbookPageContent.TextPage) {
+                page.paragraphs.forEach { para ->
+                    if (para.isHeading && para.text.isNotBlank()) {
+                        val clean = para.text.replace(Regex("\\s+"), " ").trim()
+                        val skipCoverRepeat = page.isCoverHeader && pageIdx == 0 && clean.equals(document.title.trim(), ignoreCase = true)
+                        if (!skipCoverRepeat) {
+                            explicit.add(
+                                EbookHeadingEntry(
+                                    title = clean,
+                                    level = para.headingLevel.coerceIn(1, 5),
+                                    pageIndex = pageIdx
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        if (explicit.isNotEmpty()) return explicit
+
+        val heuristic = mutableListOf<EbookHeadingEntry>()
+        document.pages.forEachIndexed { pageIdx, page ->
+            if (page is EbookPageContent.TextPage && !page.isCoverHeader) {
+                page.paragraphs.forEach { para ->
+                    val clean = para.text.replace(Regex("\\s+"), " ").trim()
+                    if (clean.length in 3..70 && (CHAPTER_LINE_REGEX.matches(clean) || (para.isBold && clean.length <= 50 && !clean.endsWith(".")))) {
+                        heuristic.add(
+                            EbookHeadingEntry(
+                                title = clean,
+                                level = 2,
+                                pageIndex = pageIdx
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        return heuristic
+    }
+
     // =========================================================================
     // Internal Parsing Helpers
     // =========================================================================
@@ -1028,17 +1082,17 @@ object EbookComicEngine {
         val cleaned = bodyOnly
             .replace(Regex("<script[\\s\\S]*?</script>", RegexOption.IGNORE_CASE), "")
             .replace(Regex("<style[\\s\\S]*?</style>", RegexOption.IGNORE_CASE), "")
-            .replace(Regex("<(h[1-4])[^>]*>([\\s\\S]*?)</\\1>", RegexOption.IGNORE_CASE)) { m ->
-                val level = m.groupValues[1].drop(1).toIntOrNull() ?: 2
+            .replace(Regex("<(h[1-6])[^>]*>([\\s\\S]*?)</\\1>", RegexOption.IGNORE_CASE)) { m ->
+                val level = m.groupValues[1].drop(1).toIntOrNull()?.coerceIn(1, 5) ?: 2
                 "\n@@H$level@@${stripTagsAndUnescape(m.groupValues[2])}@@\n"
             }
             .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), "\n")
-            .replace(Regex("</(p|div|li|blockquote|section|tr|h[56])>", RegexOption.IGNORE_CASE), "\n")
+            .replace(Regex("</(p|div|li|blockquote|section|tr)>", RegexOption.IGNORE_CASE), "\n")
             .replace(Regex("<li[^>]*>", RegexOption.IGNORE_CASE), "• ")
 
         val plain = stripTagsAndUnescape(cleaned)
         val result = mutableListOf<EbookParagraph>()
-        val hMarker = Regex("^@@H([1-4])@@(.*)@@$")
+        val hMarker = Regex("^@@H([1-5])@@(.*)@@$")
 
         for (rawLine in plain.lines()) {
             val line = rawLine.replace(Regex("[ \\t\\x0B]+"), " ").trim()

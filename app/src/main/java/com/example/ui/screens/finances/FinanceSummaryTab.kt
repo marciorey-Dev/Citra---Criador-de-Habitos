@@ -103,6 +103,7 @@ fun FinanceSummaryTab(
     exchangeRates: List<FinanceExchangeRate>,
     budgets: List<FinanceBudget> = emptyList(),
     wallets: List<FinanceWallet> = emptyList(),
+    selectedWallet: FinanceWallet? = null,
     chartMode: FinanceEntryType,
     onChartModeChange: (FinanceEntryType) -> Unit,
     periodMode: FinancePeriodMode,
@@ -116,13 +117,22 @@ fun FinanceSummaryTab(
     onToggleHideValues: () -> Unit,
     onOpenFinanceSettings: () -> Unit,
     onOpenBudgets: () -> Unit = {},
+    onSelectWallet: (FinanceWallet?) -> Unit = {},
+    onEditWallet: (FinanceWallet) -> Unit = {},
+    onOpenNewGoalDeposit: (FinanceWallet) -> Unit = {},
     onOpenNewEntry: (FinanceEntryType) -> Unit
 ) {
     // Wallet transfers appear in Movimentos history & wallet balances, never in statistics/charts
-    val periodEntries = remember(realEntries, periodStartMillis, periodEndMillis) {
+    val periodEntries = remember(realEntries, selectedWallet, periodStartMillis, periodEndMillis) {
         realEntries.filter {
-            !it.isWalletTransfer() && it.dateMillis in periodStartMillis..periodEndMillis
+            !it.isWalletTransfer() &&
+                it.dateMillis in periodStartMillis..periodEndMillis &&
+                (selectedWallet == null || it.walletName.equals(selectedWallet.name, ignoreCase = true))
         }
+    }
+
+    val visibleGoalWallets = remember(wallets) {
+        wallets.filter { it.isGoalWallet && it.showOnSummaryScreen }
     }
 
     val periodIncomeMinor = remember(periodEntries, activeCurrency, exchangeRates) {
@@ -208,11 +218,18 @@ fun FinanceSummaryTab(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = "SALDO ATUAL",
+                            text = if (selectedWallet != null) {
+                                "CARTEIRA · ${selectedWallet.name.uppercase()}"
+                            } else {
+                                "SALDO ATUAL"
+                            },
                             fontSize = 11.5.sp,
                             letterSpacing = 0.8.sp,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
 
                         Row(
@@ -291,7 +308,11 @@ fun FinanceSummaryTab(
                         }
                     )
 
-                    if (budgets.isNotEmpty()) {
+                    val visibleBudgets = remember(budgets, selectedWallet) {
+                        if (selectedWallet == null) budgets
+                        else budgets.filter { it.walletName.equals(selectedWallet.name, ignoreCase = true) }
+                    }
+                    if (visibleBudgets.isNotEmpty()) {
                         val monthStartMillis = remember {
                             Calendar.getInstance().apply {
                                 set(Calendar.DAY_OF_MONTH, 1)
@@ -312,7 +333,7 @@ fun FinanceSummaryTab(
                                 .testTag("finance_budget_reservation_summary"),
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
-                            budgets.forEach { budget ->
+                            visibleBudgets.forEach { budget ->
                                 val spentInBudgetCurr = remember(realEntries, budget, exchangeRates, monthStartMillis) {
                                     realEntries
                                         .filter {
@@ -384,6 +405,29 @@ fun FinanceSummaryTab(
                         }
                     }
                 }
+            }
+        }
+
+        // 1b. Goal Wallet Detail Chart (when a Goal Wallet is opened) OR Goal Wallets Loading Bars (before Period Selector)
+        if (selectedWallet != null && selectedWallet.isGoalWallet) {
+            item(key = "goal_wallet_detail_chart") {
+                GoalWalletDetailChartCard(
+                    wallet = selectedWallet,
+                    currentBalanceMinor = currentBalanceMinor,
+                    hideValues = hideValues,
+                    onEditWallet = { onEditWallet(selectedWallet) },
+                    onAddDeposit = { onOpenNewGoalDeposit(selectedWallet) }
+                )
+            }
+        } else if (selectedWallet == null && visibleGoalWallets.isNotEmpty()) {
+            item(key = "goal_wallets_summary_bars") {
+                GoalWalletsSummaryProgressCard(
+                    goalWallets = visibleGoalWallets,
+                    realEntries = realEntries,
+                    exchangeRates = exchangeRates,
+                    hideValues = hideValues,
+                    onOpenGoalWallet = { wallet -> onSelectWallet(wallet) }
+                )
             }
         }
 

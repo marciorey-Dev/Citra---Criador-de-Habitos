@@ -206,8 +206,30 @@ data class FinanceWallet(
     val initialBalanceMinor: Long = 0L,
     val colorHex: Long = 0xFFFF8B1F,
     val isDefault: Boolean = false,
+    val isGoalWallet: Boolean = false,
+    val goalTargetMinor: Long = 0L,
+    val showOnSummaryScreen: Boolean = true,
     val updatedAt: Long = System.currentTimeMillis()
 )
+
+fun computeWalletBalanceMinor(
+    wallet: FinanceWallet,
+    entries: List<FinanceEntry>,
+    exchangeRates: List<FinanceExchangeRate> = emptyList()
+): Long {
+    val net = entries
+        .filter { !it.isPlanned && it.walletName.equals(wallet.name, ignoreCase = true) }
+        .sumOf { entry ->
+            val converted = convertFinanceMinorUnits(
+                entry.totalAmountMinor,
+                entry.currencyCode,
+                wallet.currencyCode,
+                exchangeRates
+            )
+            if (entry.type == FinanceEntryType.INCOME.id) converted else -converted
+        }
+    return wallet.initialBalanceMinor + net
+}
 
 @Entity(tableName = "finance_exchange_rates")
 data class FinanceExchangeRate(

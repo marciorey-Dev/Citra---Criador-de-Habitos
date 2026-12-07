@@ -73,6 +73,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.FinanceCurrency
 import com.example.data.model.FinanceEntry
 import com.example.data.model.FinanceEntryType
+import com.example.data.model.FinanceWallet
+import com.example.data.model.computeWalletBalanceMinor
 import com.example.data.model.convertFinanceMinorUnits
 import com.example.data.model.datePickerUtcMillisToLocalMillis
 import com.example.data.model.formatFinanceAmount
@@ -138,7 +140,15 @@ fun FinancesScreen(
     val plannedEntries = remember(entries) { entries.filter { it.isPlanned } }
     val activeRecurringCount = remember(recurringRules) { recurringRules.count { it.isActive } }
 
-    val currentBalanceMinor = remember(baseBalanceMinor, realEntries, activeCurrency, exchangeRates) {
+    val currentBalanceMinor = remember(baseBalanceMinor, wallets, realEntries, activeCurrency, exchangeRates) {
+        val walletsInitial = wallets.sumOf {
+            convertFinanceMinorUnits(
+                it.initialBalanceMinor,
+                it.currencyCode,
+                activeCurrency.code,
+                exchangeRates
+            )
+        }
         val net = realEntries.sumOf {
             val converted = convertFinanceMinorUnits(
                 it.totalAmountMinor,
@@ -148,7 +158,23 @@ fun FinancesScreen(
             )
             if (it.type == FinanceEntryType.INCOME.id) converted else -converted
         }
-        baseBalanceMinor + net
+        baseBalanceMinor + walletsInitial + net
+    }
+
+    var selectedWalletId by remember { mutableStateOf<String?>(null) }
+    val selectedWallet = remember(wallets, selectedWalletId) {
+        wallets.find { it.id == selectedWalletId }
+    }
+
+    val displayedCurrency = remember(selectedWallet, activeCurrency) {
+        if (selectedWallet != null) FinanceCurrency.fromCode(selectedWallet.currencyCode) else activeCurrency
+    }
+    val displayedBalanceMinor = remember(selectedWallet, currentBalanceMinor, realEntries, exchangeRates) {
+        if (selectedWallet != null) {
+            computeWalletBalanceMinor(selectedWallet, realEntries, exchangeRates)
+        } else {
+            currentBalanceMinor
+        }
     }
 
     val categoryMap = remember(allCategories) {
@@ -170,8 +196,12 @@ fun FinancesScreen(
     var editingEntry by remember { mutableStateOf<FinanceEntry?>(null) }
     var editorInitialType by remember { mutableStateOf(FinanceEntryType.EXPENSE) }
     var defaultEditorIsPlanned by remember { mutableStateOf(false) }
+    var editorWalletOverride by remember { mutableStateOf<String?>(null) }
 
     var currencyMenuExpanded by remember { mutableStateOf(false) }
+    var showWalletPickerDialog by remember { mutableStateOf(false) }
+    var showWalletEditorDialog by remember { mutableStateOf(false) }
+    var editingWalletObj by remember { mutableStateOf<FinanceWallet?>(null) }
     var showPlannedListDialog by remember { mutableStateOf(false) }
     var showLinkCreatorDialog by remember { mutableStateOf(false) }
     var showLinksManagerDialog by remember { mutableStateOf(false) }
@@ -327,6 +357,16 @@ fun FinancesScreen(
                 }
             }
 
+            // Wallet selector button on Resumo & Movimentos
+            if (selectedSubTab != 2) {
+                WalletSwitcherBar(
+                    selectedWallet = selectedWallet,
+                    walletsCount = wallets.size,
+                    onOpenWalletPicker = { showWalletPickerDialog = true },
+                    onClearSelection = { selectedWalletId = null }
+                )
+            }
+
             Box(modifier = Modifier.weight(1f)) {
                 Crossfade(
                     targetState = selectedSubTab,
@@ -335,14 +375,15 @@ fun FinancesScreen(
                     when (tabIndex) {
                         0 -> FinanceSummaryTab(
                             listState = summaryListState,
-                            currentBalanceMinor = currentBalanceMinor,
-                            activeCurrency = activeCurrency,
+                            currentBalanceMinor = displayedBalanceMinor,
+                            activeCurrency = displayedCurrency,
                             hideValues = hideValues,
                             realEntries = realEntries,
                             categoryMap = categoryMap,
                             exchangeRates = exchangeRates,
                             budgets = budgets,
                             wallets = wallets,
+                            selectedWallet = selectedWallet,
                             chartMode = summaryChartMode,
                             onChartModeChange = { summaryChartMode = it },
                             periodMode = periodMode,
@@ -354,14 +395,34 @@ fun FinancesScreen(
                                 anchorMillis = shiftFinanceAnchor(anchorMillis, periodMode, delta)
                             },
                             onOpenCustomRangePicker = { showCustomRangePicker = true },
-                            onOpenCurrencyPicker = { currencyMenuExpanded = true },
+                            onOpenCurrencyPicker = {
+                                if (selectedWallet != null) {
+                                    editingWalletObj = selectedWallet
+                                    showWalletEditorDialog = true
+                                } else {
+                                    currencyMenuExpanded = true
+                                }
+                            },
                             onToggleHideValues = { viewModel.setFinanceHideValues(!hideValues) },
                             onOpenFinanceSettings = { showFinanceQuickSettings = true },
                             onOpenBudgets = { showBudgetsDialog = true },
+                            onSelectWallet = { w -> selectedWalletId = w?.id },
+                            onEditWallet = { w ->
+                                editingWalletObj = w
+                                showWalletEditorDialog = true
+                            },
+                            onOpenNewGoalDeposit = { w ->
+                                editingEntry = null
+                                editorInitialType = FinanceEntryType.INCOME
+                                defaultEditorIsPlanned = false
+                                editorWalletOverride = w.name
+                                showEntryEditor = true
+                            },
                             onOpenNewEntry = { type ->
                                 editingEntry = null
                                 editorInitialType = type
                                 defaultEditorIsPlanned = false
+                                editorWalletOverride = selectedWallet?.name
                                 showEntryEditor = true
                             }
                         )
@@ -370,6 +431,7 @@ fun FinancesScreen(
                             realEntries = realEntries,
                             categoryMap = categoryMap,
                             hideValues = hideValues,
+                            selectedWalletName = selectedWallet?.name,
                             typeFilter = movementsTypeFilter,
                             onTypeFilterChange = { movementsTypeFilter = it },
                             periodMode = periodMode,
@@ -385,6 +447,7 @@ fun FinancesScreen(
                                 editingEntry = entry
                                 editorInitialType = FinanceEntryType.fromId(entry.type)
                                 defaultEditorIsPlanned = entry.isPlanned
+                                editorWalletOverride = null
                                 showEntryEditor = true
                             },
                             onDuplicateEntry = { viewModel.duplicateFinanceEntry(it) },
@@ -438,6 +501,7 @@ fun FinancesScreen(
                         else -> FinanceEntryType.EXPENSE
                     }
                     defaultEditorIsPlanned = false
+                    editorWalletOverride = selectedWallet?.name
                     showEntryEditor = true
                 },
                 icon = {
@@ -508,16 +572,18 @@ fun FinancesScreen(
         FinanceEntryEditorDialog(
             existingEntry = editingEntry,
             initialType = editorInitialType,
-            defaultCurrencyCode = defaultCurrencyCode,
+            defaultCurrencyCode = displayedCurrency.code,
             categories = categories,
             allCategories = allCategories,
             wallets = wallets,
+            defaultWalletNameOverride = editorWalletOverride ?: selectedWallet?.name,
             initialIsPlanned = defaultEditorIsPlanned,
             initialDateMillis = editingEntry?.dateMillis ?: newEntryDateMillis,
             onDismiss = {
                 showEntryEditor = false
                 editingEntry = null
                 defaultEditorIsPlanned = false
+                editorWalletOverride = null
             },
             onSaveEntry = { entry, isNew ->
                 viewModel.saveFinanceEntry(entry, isNew)
@@ -615,8 +681,54 @@ fun FinancesScreen(
             hideValues = hideValues,
             onDismiss = { showWalletsDialog = false },
             onSaveWallet = { viewModel.saveFinanceWallet(it) },
-            onDeleteWallet = { viewModel.deleteFinanceWallet(it) },
-            onTransfer = { from, to, amt, curr -> viewModel.transferBetweenWallets(from, to, amt, curr) }
+            onDeleteWallet = {
+                if (selectedWalletId == it.id) selectedWalletId = null
+                viewModel.deleteFinanceWallet(it)
+            },
+            onTransfer = { from, to, amt, curr -> viewModel.transferBetweenWallets(from, to, amt, curr) },
+            onSelectWallet = { w ->
+                selectedWalletId = w.id
+                selectedSubTab = 0
+            }
+        )
+    }
+
+    if (showWalletPickerDialog) {
+        FinanceWalletPickerDialog(
+            wallets = wallets,
+            selectedWalletId = selectedWalletId,
+            totalConsolidatedMinor = currentBalanceMinor,
+            defaultCurrency = activeCurrency,
+            entries = entries,
+            exchangeRates = exchangeRates,
+            hideValues = hideValues,
+            onSelectWallet = { w -> selectedWalletId = w?.id },
+            onCreateWallet = {
+                showWalletPickerDialog = false
+                editingWalletObj = null
+                showWalletEditorDialog = true
+            },
+            onEditWallet = { w ->
+                showWalletPickerDialog = false
+                editingWalletObj = w
+                showWalletEditorDialog = true
+            },
+            onOpenWalletsManager = { showWalletsDialog = true },
+            onDismiss = { showWalletPickerDialog = false }
+        )
+    }
+
+    if (showWalletEditorDialog) {
+        FinanceWalletEditorDialog(
+            existingWallet = editingWalletObj,
+            defaultCurrency = activeCurrency,
+            onDismiss = {
+                showWalletEditorDialog = false
+                editingWalletObj = null
+            },
+            onSaveWallet = { wallet ->
+                viewModel.saveFinanceWallet(wallet)
+            }
         )
     }
 

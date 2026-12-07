@@ -59,7 +59,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -93,8 +95,11 @@ import com.example.util.DocxParsedDocument
 import com.example.util.DocxRun
 import com.example.util.EbookComicEngine
 import com.example.util.EbookDocument
+import com.example.util.EbookPageContent
 import com.example.util.ExternalDocumentUriHelper
 import com.example.util.LatexFormulaRenderer
+import com.example.util.PdfDocumentEngine
+import com.example.util.PdfHeadingEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -749,6 +754,67 @@ fun ExternalPdfReaderScreen(
         derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceAtLeast(1) }
     }
 
+    var pdfRawHeadings by remember(note.externalUri, reloadNonce) {
+        mutableStateOf<List<PdfHeadingEntry>>(emptyList())
+    }
+    var isLoadingPdfHeadings by remember(note.externalUri, reloadNonce) {
+        mutableStateOf(false)
+    }
+
+    LaunchedEffect(note.externalUri, pageCount, reloadNonce) {
+        if (pageCount <= 0) {
+            pdfRawHeadings = emptyList()
+            isLoadingPdfHeadings = false
+            return@LaunchedEffect
+        }
+        isLoadingPdfHeadings = true
+        val extracted = withContext(Dispatchers.IO) {
+            ExternalDocumentUriHelper.openInputStream(context, note.externalUri)?.use { stream ->
+                PdfDocumentEngine.extractTableOfContents(context, stream)
+            }.orEmpty()
+        }
+        if (!isDisposed.get()) {
+            pdfRawHeadings = extracted
+            isLoadingPdfHeadings = false
+        }
+    }
+
+    val pdfHeadings = remember(pdfRawHeadings, pageCount) {
+        val maxPageIdx = (pageCount - 1).coerceAtLeast(0)
+        val denom = maxPageIdx.coerceAtLeast(1).toFloat()
+        pdfRawHeadings.mapIndexed { idx, h ->
+            val clampedPage = h.pageIndex.coerceIn(0, maxPageIdx)
+            DocumentHeadingItem(
+                id = "pdf_h_${idx}_$clampedPage",
+                title = h.title,
+                level = h.level,
+                scrollFraction = if (pageCount <= 1) 0f else (clampedPage.toFloat() / denom).coerceIn(0f, 1f),
+                pageIndex = clampedPage
+            )
+        }
+    }
+
+    val pdfPages = remember(pageCount, pdfHeadings) {
+        val byPage = pdfHeadings.groupBy { it.pageIndex }
+        (0 until pageCount).map { pIdx ->
+            DocumentPageNavItem(
+                pageIndex = pIdx,
+                label = "Página ${pIdx + 1}",
+                subtitle = byPage[pIdx]?.firstOrNull()?.title
+            )
+        }
+    }
+
+    val pdfScrollFraction by remember(pageCount) {
+        derivedStateOf { computeLazyListScrollFraction(listState, pageCount) }
+    }
+
+    val pdfActiveHeadingId = remember(pdfHeadings, currentPageIndex, pdfScrollFraction) {
+        val curZero = (currentPageIndex - 1).coerceAtLeast(0)
+        pdfHeadings.lastOrNull { it.pageIndex <= curZero }?.id
+            ?: resolveActiveHeadingId(pdfHeadings, pdfScrollFraction, isDragging = false)
+    }
+
     fun applyDoubleTapZoomAt(tapOffset: Offset) {
         val current = zoomScale
         val nextScale = when {
@@ -927,6 +993,31 @@ fun ExternalPdfReaderScreen(
             }
         }
 
+        // Right-side quick navigation rail with title preview
+        if (activeRenderer != null && pageCount > 0 && loadError == null) {
+            DocumentQuickNavRail(
+                headings = pdfHeadings,
+                currentScrollFraction = pdfScrollFraction,
+                activeHeadingId = pdfActiveHeadingId,
+                pageStatusLabel = "Pág. $currentPageIndex de $pageCount",
+                isVisible = true,
+                onScrubToFraction = { frac ->
+                    coroutineScope.launch {
+                        scrubLazyListToFraction(listState, pageCount, frac)
+                    }
+                },
+                onSelectHeading = { heading ->
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(heading.pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = topSpacer, bottom = 24.dp, end = 2.dp)
+                    .navigationBarsPadding()
+            )
+        }
+
         // Top Bar Overlay (Single-tap hides/restores)
         AnimatedVisibility(
             visible = showChrome || loadError != null,
@@ -980,11 +1071,11 @@ fun ExternalPdfReaderScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 ) {
                     Text(
-                        text = if (pageCount > 0) "Pág. $currentPageIndex de $pageCount" else "PDF",
+                        text = if (pageCount > 0) "$currentPageIndex/$pageCount" else "PDF",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
 
@@ -992,28 +1083,51 @@ fun ExternalPdfReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(
-                        onClick = {
-                            val next = (zoomScale - 0.25f).coerceAtLeast(0.75f)
-                            zoomScale = next
-                            if (next <= 1.02f) panOffset = Offset.Zero
+                    DocumentPagesAndHeadingsMenus(
+                        pages = pdfPages,
+                        currentPageIndexZeroBased = (currentPageIndex - 1).coerceAtLeast(0),
+                        headings = pdfHeadings,
+                        activeHeadingId = pdfActiveHeadingId,
+                        isLoadingHeadings = isLoadingPdfHeadings,
+                        onSelectPage = { pIdx ->
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(pIdx.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                            }
                         },
-                        enabled = zoomScale > 0.76f,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        text = "${(zoomScale * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+                        onSelectHeading = { heading ->
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(heading.pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                            }
+                        }
                     )
-                    IconButton(
-                        onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
-                        enabled = zoomScale < 3.49f,
-                        modifier = Modifier.size(36.dp)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                        IconButton(
+                            onClick = {
+                                val next = (zoomScale - 0.25f).coerceAtLeast(0.75f)
+                                zoomScale = next
+                                if (next <= 1.02f) panOffset = Offset.Zero
+                            },
+                            enabled = zoomScale > 0.76f,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = "${(zoomScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
+                            enabled = zoomScale < 3.49f,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }
@@ -1303,6 +1417,79 @@ fun ExternalDocxReaderScreen(
         }
     }
 
+    val docxHeadingYInPage = remember(parsedDoc, reloadTrigger, textScale) { mutableMapOf<String, Int>() }
+    val docxPageHeightsPx = remember(parsedDoc, reloadTrigger, textScale) { mutableMapOf<Int, Int>() }
+    var docxLayoutVersion by remember(parsedDoc, reloadTrigger, textScale) { mutableIntStateOf(0) }
+
+    val docxHeadings = remember(pageChunks, docxLayoutVersion) {
+        val raw = mutableListOf<DocumentHeadingItem>()
+        pageChunks.forEachIndexed { pageIdx, pageBlocks ->
+            val pageH = (docxPageHeightsPx[pageIdx] ?: 0).coerceAtLeast(1)
+            pageBlocks.forEachIndexed { blkIdx, blk ->
+                if (blk is DocxBlock.Heading) {
+                    val headingText = blk.runs.joinToString("") { it.text }.replace(Regex("\\s+"), " ").trim()
+                    if (headingText.isNotEmpty()) {
+                        val id = "docx_h_${pageIdx}_$blkIdx"
+                        val yPx = docxHeadingYInPage[id]
+                        val frac = if (pageChunks.size <= 1) {
+                            if (yPx != null && docxPageHeightsPx[0] != null) {
+                                (yPx.toFloat() / pageH.toFloat()).coerceIn(0f, 1f)
+                            } else -1f
+                        } else {
+                            val inPage = if (yPx != null && docxPageHeightsPx[pageIdx] != null) {
+                                (yPx.toFloat() / pageH.toFloat()).coerceIn(0f, 0.99f)
+                            } else 0f
+                            ((pageIdx + inPage) / pageChunks.size.toFloat()).coerceIn(0f, 1f)
+                        }
+                        raw.add(
+                            DocumentHeadingItem(
+                                id = id,
+                                title = headingText,
+                                level = blk.level.coerceIn(1, 5),
+                                scrollFraction = frac,
+                                pageIndex = pageIdx,
+                                pageScrollOffsetPx = yPx ?: 0
+                            )
+                        )
+                    }
+                }
+            }
+        }
+        val denom = (raw.size - 1).coerceAtLeast(1).toFloat()
+        raw.mapIndexed { idx, item ->
+            if (item.scrollFraction < 0f) {
+                item.copy(scrollFraction = if (raw.size <= 1) 0f else (idx.toFloat() / denom).coerceIn(0f, 1f))
+            } else item
+        }
+    }
+
+    val docxPages = remember(pageChunks, docxHeadings) {
+        val byPage = docxHeadings.groupBy { it.pageIndex }
+        pageChunks.indices.map { pIdx ->
+            DocumentPageNavItem(
+                pageIndex = pIdx,
+                label = "Página ${pIdx + 1}",
+                subtitle = byPage[pIdx]?.firstOrNull()?.title
+            )
+        }
+    }
+
+    val docxCurrentPageIndex by remember {
+        derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceAtLeast(1) }
+    }
+    val docxScrollFraction by remember(pageChunks.size) {
+        derivedStateOf { computeLazyListScrollFraction(listState, pageChunks.size) }
+    }
+    val docxActiveHeadingId by remember(docxHeadings, docxScrollFraction) {
+        derivedStateOf {
+            val firstIdx = listState.firstVisibleItemIndex
+            val firstOff = listState.firstVisibleItemScrollOffset
+            docxHeadings.lastOrNull {
+                it.pageIndex < firstIdx || (it.pageIndex == firstIdx && it.pageScrollOffsetPx <= firstOff + 140)
+            }?.id ?: resolveActiveHeadingId(docxHeadings, docxScrollFraction, isDragging = false)
+        }
+    }
+
     val toggleEditOrReturn = {
         if (isEditingDocx) {
             if (editedTexts.isNotEmpty() && !isTransientMode) {
@@ -1464,18 +1651,38 @@ fun ExternalDocxReaderScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .onSizeChanged { sz ->
+                                                if (docxPageHeightsPx[pageIdx] != sz.height) {
+                                                    docxPageHeightsPx[pageIdx] = sz.height
+                                                    docxLayoutVersion++
+                                                }
+                                            }
                                             .padding(horizontal = 22.dp, vertical = 26.dp),
                                         verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        pageBlocks.forEach { block ->
-                                            if (isEditingDocx) {
-                                                DocxEditableBlockItem(
-                                                    block = block,
-                                                    fontScale = textScale,
-                                                    editedTexts = editedTexts
-                                                )
+                                        pageBlocks.forEachIndexed { blkIdx, block ->
+                                            val blockMod = if (block is DocxBlock.Heading) {
+                                                Modifier.onGloballyPositioned { coords ->
+                                                    val y = coords.positionInParent().y.toInt()
+                                                    val hId = "docx_h_${pageIdx}_$blkIdx"
+                                                    if (docxHeadingYInPage[hId] != y) {
+                                                        docxHeadingYInPage[hId] = y
+                                                        docxLayoutVersion++
+                                                    }
+                                                }
                                             } else {
-                                                DocxReadOnlyBlockItem(block = block, fontScale = textScale)
+                                                Modifier
+                                            }
+                                            Box(modifier = blockMod) {
+                                                if (isEditingDocx) {
+                                                    DocxEditableBlockItem(
+                                                        block = block,
+                                                        fontScale = textScale,
+                                                        editedTexts = editedTexts
+                                                    )
+                                                } else {
+                                                    DocxReadOnlyBlockItem(block = block, fontScale = textScale)
+                                                }
                                             }
                                         }
                                         if (pageChunks.size > 1) {
@@ -1497,23 +1704,52 @@ fun ExternalDocxReaderScreen(
             }
         }
 
-        // Floating Right-Edge Edit / View Toggle Button (Pencil <-> Eye)
+        // Right-side quick navigation rail with title preview
+        if (!isLoading && loadError == null && parsedDoc != null && pageChunks.isNotEmpty() && !isEditingDocx) {
+            DocumentQuickNavRail(
+                headings = docxHeadings,
+                currentScrollFraction = docxScrollFraction,
+                activeHeadingId = docxActiveHeadingId,
+                pageStatusLabel = if (pageChunks.size > 1) "Pág. $docxCurrentPageIndex de ${pageChunks.size}" else null,
+                isVisible = true,
+                onScrubToFraction = { frac ->
+                    coroutineScope.launch {
+                        scrubLazyListToFraction(listState, pageChunks.size, frac)
+                    }
+                },
+                onSelectHeading = { heading ->
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(
+                            index = heading.pageIndex.coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0)),
+                            scrollOffset = heading.pageScrollOffsetPx.coerceAtLeast(0)
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = topSpacer, bottom = 78.dp, end = 2.dp)
+                    .navigationBarsPadding()
+            )
+        }
+
+        // Floating Bottom-Right Edit Toggle Button (clear of the right-edge quick nav rail)
         AnimatedVisibility(
-            visible = !isLoading && loadError == null && parsedDoc != null && (showChrome || isEditingDocx),
+            visible = !isLoading && loadError == null && parsedDoc != null && showChrome && !isEditingDocx,
             enter = fadeIn(),
             exit = fadeOut(),
             modifier = Modifier
-                .align(Alignment.CenterEnd)
-                .padding(end = 12.dp)
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 18.dp, bottom = 18.dp)
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (isEditingDocx) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.96f),
-                contentColor = if (isEditingDocx) MaterialTheme.colorScheme.onPrimary else Color(0xFF0F172A),
+                color = Color.White.copy(alpha = 0.96f),
+                contentColor = Color(0xFF0F172A),
                 shadowElevation = 6.dp,
                 border = androidx.compose.foundation.BorderStroke(
                     width = 1.dp,
-                    color = if (isEditingDocx) MaterialTheme.colorScheme.primary else Color(0xFFCBD5E1)
+                    color = Color(0xFFCBD5E1)
                 ),
                 modifier = Modifier
                     .size(48.dp)
@@ -1525,8 +1761,8 @@ fun ExternalDocxReaderScreen(
                     modifier = Modifier.fillMaxSize()
                 ) {
                     Icon(
-                        imageVector = if (isEditingDocx) Icons.Default.Visibility else Icons.Default.Edit,
-                        contentDescription = if (isEditingDocx) "Voltar ao modo padrão" else "Editar trechos existentes",
+                        imageVector = Icons.Default.Edit,
+                        contentDescription = "Editar trechos existentes",
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -1594,55 +1830,81 @@ fun ExternalDocxReaderScreen(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(1.dp)
                 ) {
                     IconButton(
                         onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
-                        Text("A-", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("A-", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     }
                     Text(
                         text = "${(textScale * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold
                     )
                     IconButton(
                         onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.5f) },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(28.dp)
                     ) {
-                        Text("A+", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text("A+", fontWeight = FontWeight.Bold, fontSize = 11.sp)
                     }
                 }
 
-                Spacer(modifier = Modifier.weight(1f))
-
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
-                    IconButton(
-                        onClick = {
-                            val next = (zoomScale - 0.25f).coerceAtLeast(0.75f)
-                            zoomScale = next
-                            if (next <= 1.02f) panOffset = Offset.Zero
+                    DocumentPagesAndHeadingsMenus(
+                        pages = docxPages,
+                        currentPageIndexZeroBased = (docxCurrentPageIndex - 1).coerceAtLeast(0),
+                        headings = docxHeadings,
+                        activeHeadingId = docxActiveHeadingId,
+                        isLoadingHeadings = isLoading,
+                        onSelectPage = { pIdx ->
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(pIdx.coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0)))
+                            }
                         },
-                        enabled = zoomScale > 0.76f,
-                        modifier = Modifier.size(34.dp)
-                    ) {
-                        Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        text = "${(zoomScale * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelSmall,
-                        fontWeight = FontWeight.Bold
+                        onSelectHeading = { heading ->
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(
+                                    index = heading.pageIndex.coerceIn(0, (pageChunks.size - 1).coerceAtLeast(0)),
+                                    scrollOffset = heading.pageScrollOffsetPx.coerceAtLeast(0)
+                                )
+                            }
+                        }
                     )
-                    IconButton(
-                        onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
-                        enabled = zoomScale < 3.49f,
-                        modifier = Modifier.size(34.dp)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(1.dp)
                     ) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                        IconButton(
+                            onClick = {
+                                val next = (zoomScale - 0.25f).coerceAtLeast(0.75f)
+                                zoomScale = next
+                                if (next <= 1.02f) panOffset = Offset.Zero
+                            },
+                            enabled = zoomScale > 0.76f,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(16.dp))
+                        }
+                        Text(
+                            text = "${(zoomScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
+                            enabled = zoomScale < 3.49f,
+                            modifier = Modifier.size(28.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(16.dp))
+                        }
                     }
                 }
             }
@@ -2585,6 +2847,44 @@ fun ExternalEbookReaderScreen(
         derivedStateOf { (listState.firstVisibleItemIndex + 1).coerceAtLeast(1) }
     }
 
+    val rawEbookHeadings = remember(parsedEbook) {
+        parsedEbook?.let { EbookComicEngine.extractHeadings(it) }.orEmpty()
+    }
+    val ebookHeadings = remember(rawEbookHeadings, pageCount) {
+        val maxPageIdx = (pageCount - 1).coerceAtLeast(0)
+        val denom = maxPageIdx.coerceAtLeast(1).toFloat()
+        rawEbookHeadings.mapIndexed { idx, h ->
+            val clampedPage = h.pageIndex.coerceIn(0, maxPageIdx)
+            DocumentHeadingItem(
+                id = "ebook_h_${idx}_$clampedPage",
+                title = h.title,
+                level = h.level,
+                scrollFraction = if (pageCount <= 1) 0f else (clampedPage.toFloat() / denom).coerceIn(0f, 1f),
+                pageIndex = clampedPage
+            )
+        }
+    }
+    val ebookPages = remember(parsedEbook, ebookHeadings) {
+        val byPage = ebookHeadings.groupBy { it.pageIndex }
+        parsedEbook?.pages.orEmpty().mapIndexed { pIdx, page ->
+            val subtitle = byPage[pIdx]?.firstOrNull()?.title
+                ?: (page as? EbookPageContent.ImagePage)?.label
+            DocumentPageNavItem(
+                pageIndex = pIdx,
+                label = "Página ${pIdx + 1}",
+                subtitle = subtitle
+            )
+        }
+    }
+    val ebookScrollFraction by remember(pageCount) {
+        derivedStateOf { computeLazyListScrollFraction(listState, pageCount) }
+    }
+    val ebookActiveHeadingId = remember(ebookHeadings, currentPageIndex, ebookScrollFraction) {
+        val curZero = (currentPageIndex - 1).coerceAtLeast(0)
+        ebookHeadings.lastOrNull { it.pageIndex <= curZero }?.id
+            ?: resolveActiveHeadingId(ebookHeadings, ebookScrollFraction, isDragging = false)
+    }
+
     fun applyDoubleTapZoomAt(tapOffset: Offset) {
         val current = zoomScale
         val nextScale = when {
@@ -2768,6 +3068,31 @@ fun ExternalEbookReaderScreen(
             }
         }
 
+        // Right-side quick navigation rail with title preview
+        if (!isLoading && loadError == null && parsedEbook != null && pageCount > 0) {
+            DocumentQuickNavRail(
+                headings = ebookHeadings,
+                currentScrollFraction = ebookScrollFraction,
+                activeHeadingId = ebookActiveHeadingId,
+                pageStatusLabel = "Pág. $currentPageIndex de $pageCount",
+                isVisible = true,
+                onScrubToFraction = { frac ->
+                    coroutineScope.launch {
+                        scrubLazyListToFraction(listState, pageCount, frac)
+                    }
+                },
+                onSelectHeading = { heading ->
+                    coroutineScope.launch {
+                        listState.animateScrollToItem(heading.pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .padding(top = topSpacer, bottom = 24.dp, end = 2.dp)
+                    .navigationBarsPadding()
+            )
+        }
+
         AnimatedVisibility(
             visible = showChrome || loadError != null,
             enter = fadeIn() + slideInVertically { -it },
@@ -2821,11 +3146,11 @@ fun ExternalEbookReaderScreen(
                     color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 ) {
                     Text(
-                        text = if (pageCount > 0) "Pág. $currentPageIndex de $pageCount" else docType.label,
+                        text = if (pageCount > 0) "$currentPageIndex/$pageCount" else docType.label,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
 
@@ -2833,28 +3158,51 @@ fun ExternalEbookReaderScreen(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    IconButton(
-                        onClick = {
-                            val next = (zoomScale - 0.25f).coerceAtLeast(0.75f)
-                            zoomScale = next
-                            if (next <= 1.02f) panOffset = Offset.Zero
+                    DocumentPagesAndHeadingsMenus(
+                        pages = ebookPages,
+                        currentPageIndexZeroBased = (currentPageIndex - 1).coerceAtLeast(0),
+                        headings = ebookHeadings,
+                        activeHeadingId = ebookActiveHeadingId,
+                        isLoadingHeadings = isLoading,
+                        onSelectPage = { pIdx ->
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(pIdx.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                            }
                         },
-                        enabled = zoomScale > 0.76f,
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
-                    }
-                    Text(
-                        text = "${(zoomScale * 100).toInt()}%",
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.Bold
+                        onSelectHeading = { heading ->
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(heading.pageIndex.coerceIn(0, (pageCount - 1).coerceAtLeast(0)))
+                            }
+                        }
                     )
-                    IconButton(
-                        onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
-                        enabled = zoomScale < 3.49f,
-                        modifier = Modifier.size(36.dp)
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
                     ) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                        IconButton(
+                            onClick = {
+                                val next = (zoomScale - 0.25f).coerceAtLeast(0.75f)
+                                zoomScale = next
+                                if (next <= 1.02f) panOffset = Offset.Zero
+                            },
+                            enabled = zoomScale > 0.76f,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
+                        }
+                        Text(
+                            text = "${(zoomScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold
+                        )
+                        IconButton(
+                            onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
+                            enabled = zoomScale < 3.49f,
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
             }

@@ -83,6 +83,7 @@ fun FinanceMovementsTab(
     realEntries: List<FinanceEntry>,
     categoryMap: Map<String, FinanceCategory>,
     hideValues: Boolean,
+    selectedWalletName: String? = null,
     typeFilter: MovementTypeFilter,
     onTypeFilterChange: (MovementTypeFilter) -> Unit,
     periodMode: FinancePeriodMode,
@@ -100,6 +101,7 @@ fun FinanceMovementsTab(
 
     val filteredEntries = remember(
         realEntries,
+        selectedWalletName,
         periodStartMillis,
         periodEndMillis,
         typeFilter,
@@ -108,6 +110,8 @@ fun FinanceMovementsTab(
     ) {
         val q = searchQuery.trim()
         realEntries.filter { entry ->
+            val matchesWallet = selectedWalletName == null ||
+                entry.walletName.equals(selectedWalletName, ignoreCase = true)
             val inRange = entry.dateMillis in periodStartMillis..periodEndMillis
             val matchesType = when (typeFilter) {
                 MovementTypeFilter.ALL -> true
@@ -120,7 +124,7 @@ fun FinanceMovementsTab(
                 catName.contains(q, ignoreCase = true) ||
                 entry.walletName.contains(q, ignoreCase = true) ||
                 entry.comment.contains(q, ignoreCase = true)
-            inRange && matchesType && matchesSearch
+            matchesWallet && inRange && matchesType && matchesSearch
         }.sortedByDescending { it.dateMillis }
     }
 

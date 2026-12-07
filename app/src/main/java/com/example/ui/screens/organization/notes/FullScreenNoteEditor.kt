@@ -69,7 +69,9 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -117,6 +119,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
+import kotlin.math.roundToInt
 
 enum class NoteEditorMode(val label: String) {
     LIVE_PREVIEW("Edição"),
@@ -1277,6 +1280,77 @@ fun FullScreenNoteEditor(
                     }
             }
 
+            val noteHeadingCandidates = remember(editorValue.text) {
+                extractMarkdownHeadings(editorValue.text)
+            }
+            var noteScrollViewportTopInRoot by remember { mutableFloatStateOf(0f) }
+            val noteHeadingContentY = remember { mutableStateMapOf<String, Int>() }
+            val topClearancePx = with(density) {
+                if (editorMode != NoteEditorMode.READING && isTopToolbarVisible && topToolbarPrimaryHeightPx > 0) {
+                    topToolbarPrimaryHeightPx.toFloat() + 12.dp.toPx()
+                } else {
+                    16.dp.toPx()
+                }
+            }
+
+            LaunchedEffect(editorMode) {
+                noteHeadingContentY.clear()
+            }
+            LaunchedEffect(noteHeadingCandidates) {
+                val validIds = noteHeadingCandidates.mapTo(HashSet()) { it.id }
+                noteHeadingContentY.keys.retainAll(validIds)
+            }
+
+            val noteHeadings by remember(
+                noteHeadingCandidates,
+                editorValue.text.length,
+                topClearancePx
+            ) {
+                derivedStateOf {
+                    val maxScroll = noteScrollState.maxValue
+                    val totalLen = editorValue.text.length.coerceAtLeast(1)
+                    noteHeadingCandidates.map { cand ->
+                        val measuredY = noteHeadingContentY[cand.id]
+                        val scrollTargetPx = if (measuredY != null && maxScroll > 0) {
+                            (measuredY - topClearancePx).roundToInt().coerceIn(0, maxScroll)
+                        } else if (maxScroll > 0) {
+                            ((cand.charOffset.toFloat() / totalLen.toFloat()) * maxScroll).roundToInt().coerceIn(0, maxScroll)
+                        } else {
+                            0
+                        }
+                        val scrollFrac = if (maxScroll > 0) {
+                            (scrollTargetPx.toFloat() / maxScroll.toFloat()).coerceIn(0f, 1f)
+                        } else {
+                            (cand.charOffset.toFloat() / totalLen.toFloat()).coerceIn(0f, 1f)
+                        }
+                        DocumentHeadingItem(
+                            id = cand.id,
+                            title = cand.title,
+                            level = cand.level,
+                            scrollFraction = scrollFrac,
+                            pageIndex = 0,
+                            pageScrollOffsetPx = scrollTargetPx,
+                            charOffset = cand.charOffset
+                        )
+                    }
+                }
+            }
+
+            val noteScrollFraction by remember {
+                derivedStateOf {
+                    if (noteScrollState.maxValue > 0) {
+                        (noteScrollState.value.toFloat() / noteScrollState.maxValue.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                }
+            }
+            val noteActiveHeadingId by remember(noteHeadings) {
+                derivedStateOf {
+                    resolveActiveHeadingId(noteHeadings, noteScrollFraction, isDragging = false)
+                }
+            }
+
             // Main Note Content
             Column(
                 modifier = Modifier
@@ -1284,8 +1358,11 @@ fun FullScreenNoteEditor(
                     .windowInsetsPadding(
                         WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
                     )
+                    .onGloballyPositioned { coords ->
+                        noteScrollViewportTopInRoot = coords.positionInRoot().y
+                    }
                     .verticalScroll(noteScrollState)
-                    .padding(horizontal = 20.dp)
+                    .padding(start = 20.dp, end = 28.dp)
                     .padding(top = 8.dp, bottom = 24.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
@@ -1512,8 +1589,27 @@ fun FullScreenNoteEditor(
                                             if (c == 0) 0 else segText.lastIndexOf('\n', c - 1).let { if (it == -1) 0 else it + 1 }
                                         }
                                     }
-                                    val latestVtSelHolder = remember { arrayOf(vtSel) }
+                                     val latestVtSelHolder = remember { arrayOf(vtSel) }
                                     latestVtSelHolder[0] = vtSel
+                                    val segCandidates = remember(noteHeadingCandidates, dispStart, dispEnd) {
+                                        if (dispEnd <= dispStart) emptyList()
+                                        else noteHeadingCandidates.filter { it.charOffset in dispStart..dispEnd }
+                                    }
+                                    var segTopInContent by remember(segIdx) { mutableFloatStateOf(0f) }
+                                    var segTextLayout by remember(segIdx) { mutableStateOf<TextLayoutResult?>(null) }
+
+                                    fun syncSegHeadingOffsets(topInContent: Float, layout: TextLayoutResult?) {
+                                        if (layout == null || segCandidates.isEmpty()) return
+                                        for (cand in segCandidates) {
+                                            val localOff = (cand.charOffset - dispStart).coerceIn(0, segText.length)
+                                            val lineIdx = layout.getLineForOffset(localOff)
+                                            val absY = (topInContent + layout.getLineTop(lineIdx)).roundToInt().coerceAtLeast(0)
+                                            val prev = noteHeadingContentY[cand.id]
+                                            if (prev == null || kotlin.math.abs(prev - absY) > 2) {
+                                                noteHeadingContentY[cand.id] = absY
+                                            }
+                                        }
+                                    }
 
                                     BasicTextField(
                                         value = TextFieldValue(text = segText, selection = localSel),
@@ -1584,6 +1680,10 @@ fun FullScreenNoteEditor(
                                             }
                                             editorValue = newVal
                                         },
+                                        onTextLayout = { layoutResult ->
+                                            segTextLayout = layoutResult
+                                            syncSegHeadingOffsets(segTopInContent, layoutResult)
+                                        },
                                         textStyle = MaterialTheme.typography.bodyLarge.copy(
                                             color = textColor,
                                             fontSize = 16.sp,
@@ -1615,6 +1715,13 @@ fun FullScreenNoteEditor(
                                         },
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .onGloballyPositioned { coords ->
+                                                val nextTop = noteScrollState.value + (coords.positionInRoot().y - noteScrollViewportTopInRoot)
+                                                if (kotlin.math.abs(nextTop - segTopInContent) > 2f) {
+                                                    segTopInContent = nextTop
+                                                    syncSegHeadingOffsets(nextTop, segTextLayout)
+                                                }
+                                            }
                                             .then(
                                                 if (segIdx == editorSegments.lastIndex) {
                                                     Modifier
@@ -1723,6 +1830,7 @@ fun FullScreenNoteEditor(
                             block: VisualBlock,
                             rootIndex: Int,
                             depth: Int,
+                            headingCandidateId: String? = null,
                             onUpdateCurrentBlock: (VisualBlock) -> Unit,
                             onDeleteCurrentBlock: () -> Unit,
                             onRequestCustomReplace: (((String) -> Unit)) -> Unit
@@ -1753,6 +1861,21 @@ fun FullScreenNoteEditor(
                                         color = headingColor,
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .then(
+                                                if (headingCandidateId != null) {
+                                                    Modifier.onGloballyPositioned { coords ->
+                                                        val absY = (noteScrollState.value + (coords.positionInRoot().y - noteScrollViewportTopInRoot))
+                                                            .roundToInt()
+                                                            .coerceAtLeast(0)
+                                                        val prev = noteHeadingContentY[headingCandidateId]
+                                                        if (prev == null || kotlin.math.abs(prev - absY) > 2) {
+                                                            noteHeadingContentY[headingCandidateId] = absY
+                                                        }
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
                                             .padding(vertical = 4.dp)
                                     )
                                 }
@@ -1980,7 +2103,24 @@ fun FullScreenNoteEditor(
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
                                         color = if (isDarkBg) Color.White.copy(alpha = 0.05f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f),
-                                        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .then(
+                                                if (headingCandidateId != null) {
+                                                    Modifier.onGloballyPositioned { coords ->
+                                                        val absY = (noteScrollState.value + (coords.positionInRoot().y - noteScrollViewportTopInRoot))
+                                                            .roundToInt()
+                                                            .coerceAtLeast(0)
+                                                        val prev = noteHeadingContentY[headingCandidateId]
+                                                        if (prev == null || kotlin.math.abs(prev - absY) > 2) {
+                                                            noteHeadingContentY[headingCandidateId] = absY
+                                                        }
+                                                    }
+                                                } else {
+                                                    Modifier
+                                                }
+                                            )
+                                            .padding(vertical = 2.dp)
                                     ) {
                                         Column(modifier = Modifier.padding(8.dp)) {
                                             Row(
@@ -2129,6 +2269,26 @@ fun FullScreenNoteEditor(
                             }
                         }
 
+                        val readingBlockHeadingIds = remember(readingBlocks, noteHeadingCandidates) {
+                            val map = HashMap<Int, String>()
+                            var cursor = 0
+                            for ((bIdx, b) in readingBlocks.withIndex()) {
+                                val blockTitle = when (b) {
+                                    is HeadingBlock -> stripInlineMarkdownForNav(b.text)
+                                    is ToggleBlock -> stripInlineMarkdownForNav(b.title)
+                                    else -> null
+                                }
+                                if (!blockTitle.isNullOrEmpty() && cursor < noteHeadingCandidates.size) {
+                                    val matchedIdx = (cursor until noteHeadingCandidates.size).firstOrNull { i ->
+                                        noteHeadingCandidates[i].title.equals(blockTitle, ignoreCase = true)
+                                    } ?: cursor
+                                    map[bIdx] = noteHeadingCandidates[matchedIdx].id
+                                    cursor = matchedIdx + 1
+                                }
+                            }
+                            map
+                        }
+
                         SelectionContainer {
                             Column(
                                 modifier = Modifier
@@ -2141,6 +2301,7 @@ fun FullScreenNoteEditor(
                                         block = block,
                                         rootIndex = idx,
                                         depth = 0,
+                                        headingCandidateId = readingBlockHeadingIds[idx],
                                         onUpdateCurrentBlock = { updated ->
                                             val list = readingBlocks.toMutableList().apply { set(idx, updated) }
                                             updateBlocksAndMarkdown(list)
@@ -2634,6 +2795,42 @@ fun FullScreenNoteEditor(
             ) {
                 FormattingToolbarCard()
             }
+
+            // Right-edge quick-navigation rail for Notes (Edit & Reading modes)
+            val railTopReserveDp = if (editorMode != NoteEditorMode.READING && isTopToolbarVisible) {
+                if (topToolbarPrimaryHeightPx > 0) with(density) { topToolbarPrimaryHeightPx.toDp() } + 10.dp else 60.dp
+            } else {
+                12.dp
+            }
+            DocumentQuickNavRail(
+                headings = noteHeadings,
+                currentScrollFraction = noteScrollFraction,
+                activeHeadingId = noteActiveHeadingId,
+                pageStatusLabel = if (noteHeadings.isEmpty()) "Nota" else null,
+                isVisible = noteScrollState.maxValue > 24 || noteHeadings.isNotEmpty(),
+                onScrubToFraction = { frac ->
+                    coroutineScope.launch {
+                        val target = (frac * noteScrollState.maxValue).roundToInt()
+                            .coerceIn(0, noteScrollState.maxValue)
+                        noteScrollState.scrollTo(target)
+                    }
+                },
+                onSelectHeading = { heading ->
+                    coroutineScope.launch {
+                        noteScrollState.animateScrollTo(
+                            heading.pageScrollOffsetPx.coerceIn(0, noteScrollState.maxValue)
+                        )
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterEnd)
+                    .zIndex(9f)
+                    .padding(top = railTopReserveDp)
+                    .windowInsetsPadding(
+                        WindowInsets.ime.union(WindowInsets.navigationBars).only(WindowInsetsSides.Bottom)
+                    )
+                    .padding(bottom = if (editorMode == NoteEditorMode.READING) 90.dp else 16.dp)
+            )
 
             // CitraRecord recording HUD
             if (isRecordingAudio) {

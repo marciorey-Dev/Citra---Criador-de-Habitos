@@ -7,6 +7,8 @@ import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.pdmodel.PDResources
 import com.tom_roush.pdfbox.pdmodel.graphics.form.PDFormXObject
 import com.tom_roush.pdfbox.pdmodel.graphics.image.PDImageXObject
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDDocumentOutline
+import com.tom_roush.pdfbox.pdmodel.interactive.documentnavigation.outline.PDOutlineItem
 import com.tom_roush.pdfbox.rendering.PDFRenderer
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import com.tom_roush.pdfbox.text.TextPosition
@@ -25,6 +27,12 @@ data class PdfStyledSegment(
     val isItalic: Boolean = false,
     val isMonospace: Boolean = false,
     val pageNumber: Int = 1
+)
+
+data class PdfHeadingEntry(
+    val title: String,
+    val level: Int,
+    val pageIndex: Int
 )
 
 sealed interface PdfConversionResult {
@@ -218,6 +226,224 @@ object PdfDocumentEngine {
         } catch (e: Exception) {
             PdfConversionResult.Error(e.message ?: "Erro ao ler o texto estruturado deste PDF.")
         }
+    }
+
+    /**
+     * Extracts PDF headings/chapters for quick navigation:
+     * 1) Native PDF Outline/Bookmarks when available;
+     * 2) Fallback typographic heading detection across pages.
+     */
+    fun extractTableOfContents(
+        context: Context?,
+        inputStream: InputStream
+    ): List<PdfHeadingEntry> {
+        ensureInitialized(context)
+        return try {
+            PDDocument.load(inputStream).use { document ->
+                if (document.isEncrypted) return emptyList()
+
+                val outlineEntries = mutableListOf<PdfHeadingEntry>()
+                val outline: PDDocumentOutline? = try {
+                    document.documentCatalog?.documentOutline
+                } catch (_: Throwable) {
+                    null
+                }
+                if (outline != null) {
+                    fun collectOutline(item: PDOutlineItem?, depth: Int) {
+                        var curr = item
+                        var guard = 0
+                        while (curr != null && outlineEntries.size < 200 && guard < 400) {
+                            guard++
+                            val rawTitle = curr.title?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+                            if (rawTitle.isNotEmpty()) {
+                                val destPage = try {
+                                    curr.findDestinationPage(document)
+                                } catch (_: Throwable) {
+                                    null
+                                }
+                                val pageIdx = if (destPage != null) document.pages.indexOf(destPage) else -1
+                                if (pageIdx >= 0) {
+                                    outlineEntries.add(
+                                        PdfHeadingEntry(
+                                            title = rawTitle,
+                                            level = (depth + 1).coerceIn(1, 5),
+                                            pageIndex = pageIdx
+                                        )
+                                    )
+                                }
+                            }
+                            if (depth < 3) {
+                                collectOutline(curr.firstChild, depth + 1)
+                            }
+                            curr = curr.nextSibling
+                        }
+                    }
+                    collectOutline(outline.firstChild, 0)
+                }
+                if (outlineEntries.isNotEmpty()) {
+                    return outlineEntries
+                }
+
+                val maxScanPages = minOf(document.numberOfPages, 250)
+                if (maxScanPages <= 0) return emptyList()
+                val pages = mutableListOf<List<PdfStyledSegment>>()
+                val stripper = object : PDFTextStripper() {
+                    private var currentPageSegments = mutableListOf<PdfStyledSegment>()
+                    private var activePageNum = 1
+
+                    init {
+                        sortByPosition = true
+                        startPage = 1
+                        endPage = maxScanPages
+                    }
+
+                    override fun startPage(page: com.tom_roush.pdfbox.pdmodel.PDPage?) {
+                        super.startPage(page)
+                        activePageNum = currentPageNo
+                        currentPageSegments = mutableListOf()
+                    }
+
+                    override fun endPage(page: com.tom_roush.pdfbox.pdmodel.PDPage?) {
+                        pages.add(currentPageSegments.toList())
+                        super.endPage(page)
+                    }
+
+                    override fun writeString(text: String?, textPositions: MutableList<TextPosition>?) {
+                        if (text.isNullOrEmpty() || textPositions.isNullOrEmpty()) return
+                        var buf = StringBuilder()
+                        var firstPos = textPositions.first()
+                        var lastPos = firstPos
+                        var curBold = detectBold(firstPos)
+                        var curItalic = detectItalic(firstPos)
+                        var curMono = detectMonospace(firstPos)
+                        var curSize = resolveFontSize(firstPos)
+
+                        fun flushSegment() {
+                            val str = buf.toString()
+                            if (str.isNotEmpty()) {
+                                currentPageSegments.add(
+                                    PdfStyledSegment(
+                                        text = str,
+                                        xStart = firstPos.xDirAdj,
+                                        xEnd = lastPos.xDirAdj + lastPos.widthDirAdj,
+                                        y = firstPos.yDirAdj,
+                                        fontSize = curSize,
+                                        isBold = curBold,
+                                        isItalic = curItalic,
+                                        isMonospace = curMono,
+                                        pageNumber = activePageNum
+                                    )
+                                )
+                            }
+                            buf = StringBuilder()
+                        }
+
+                        for (tp in textPositions) {
+                            val unicode = tp.unicode ?: continue
+                            val b = detectBold(tp)
+                            val it = detectItalic(tp)
+                            val mo = detectMonospace(tp)
+                            val sz = resolveFontSize(tp)
+                            val gapX = tp.xDirAdj - (lastPos.xDirAdj + lastPos.widthDirAdj)
+                            val yJump = abs(tp.yDirAdj - lastPos.yDirAdj) > maxOf(curSize, sz) * 0.45f
+                            val isWhitespace = unicode.all { ch -> ch.isWhitespace() }
+
+                            val styleChanged = !isWhitespace && (b != curBold || it != curItalic || mo != curMono || abs(sz - curSize) > 1.2f)
+                            val columnSplit = gapX > maxOf(curSize, 8f) * 1.15f
+
+                            if (buf.isNotEmpty() && (styleChanged || columnSplit || yJump)) {
+                                flushSegment()
+                                firstPos = tp
+                                curBold = b
+                                curItalic = it
+                                curMono = mo
+                                curSize = sz
+                            } else if (buf.isEmpty()) {
+                                firstPos = tp
+                                curBold = b
+                                curItalic = it
+                                curMono = mo
+                                curSize = sz
+                            }
+
+                            buf.append(unicode)
+                            lastPos = tp
+                        }
+                        flushSegment()
+                    }
+                }
+                stripper.getText(document)
+                extractHeadingsFromStructuredPages(pages)
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
+    }
+
+    fun extractHeadingsFromStructuredPages(
+        pages: List<List<PdfStyledSegment>>
+    ): List<PdfHeadingEntry> {
+        if (pages.isEmpty()) return emptyList()
+        val allSegments = pages.flatten().filter { it.text.isNotBlank() }
+        if (allSegments.isEmpty()) return emptyList()
+
+        val sizeBuckets = mutableMapOf<Int, Int>()
+        for (seg in allSegments) {
+            val rounded = seg.fontSize.roundToInt().coerceIn(6, 72)
+            val charCount = seg.text.count { !it.isWhitespace() }
+            if (charCount > 0) {
+                sizeBuckets[rounded] = (sizeBuckets[rounded] ?: 0) + charCount
+            }
+        }
+        val bodyFontSize = (sizeBuckets.maxByOrNull { it.value }?.key ?: 11).toFloat()
+
+        val pageLines = pages.mapIndexed { idx, segs ->
+            buildVisualLinesForPage(idx + 1, segs, bodyFontSize)
+        }
+        val cleanedPageLines = pageLines.map { lines ->
+            stripRunningPageArtifacts(lines, totalPages = pageLines.size)
+        }
+
+        val headings = mutableListOf<PdfHeadingEntry>()
+        for (pIdx in cleanedPageLines.indices) {
+            val lines = cleanedPageLines[pIdx]
+            var i = 0
+            while (i < lines.size && headings.size < 200) {
+                val line = lines[i]
+                val level = classifyHeadingLevel(line, bodyFontSize)
+                if (level != null) {
+                    val headingBuf = StringBuilder(line.plainText.trim())
+                    var j = i + 1
+                    while (j < lines.size &&
+                        classifyHeadingLevel(lines[j], bodyFontSize) == level &&
+                        (lines[j].y - lines[j - 1].y) <= line.maxFontSize * 1.45f
+                    ) {
+                        headingBuf.append(" ").append(lines[j].plainText.trim())
+                        j++
+                    }
+                    i = j
+                    val clean = headingBuf.toString()
+                        .replace(Regex("\\s+"), " ")
+                        .replace(Regex("^#+\\s+"), "")
+                        .trim()
+                    if (clean.length >= 2 && clean.any { it.isLetterOrDigit() }) {
+                        val last = headings.lastOrNull()
+                        if (last == null || last.pageIndex != pIdx || !last.title.equals(clean, ignoreCase = true)) {
+                            headings.add(
+                                PdfHeadingEntry(
+                                    title = clean,
+                                    level = level.coerceIn(1, 5),
+                                    pageIndex = pIdx
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    i++
+                }
+            }
+        }
+        return headings
     }
 
     private fun extractImagesFromResources(

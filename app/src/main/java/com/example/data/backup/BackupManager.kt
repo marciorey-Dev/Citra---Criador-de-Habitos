@@ -253,6 +253,9 @@ object BackupManager {
                 put("initialBalanceMinor", fw.initialBalanceMinor)
                 put("colorHex", fw.colorHex)
                 put("isDefault", fw.isDefault)
+                put("isGoalWallet", fw.isGoalWallet)
+                put("goalTargetMinor", fw.goalTargetMinor)
+                put("showOnSummaryScreen", fw.showOnSummaryScreen)
                 put("updatedAt", fw.updatedAt)
             }
             finWalletsArray.put(obj)
@@ -645,6 +648,9 @@ object BackupManager {
                         initialBalanceMinor = obj.optLong("initialBalanceMinor", 0L),
                         colorHex = obj.optLong("colorHex", 0xFFFF8B1F),
                         isDefault = obj.optBoolean("isDefault", false),
+                        isGoalWallet = obj.optBoolean("isGoalWallet", false),
+                        goalTargetMinor = obj.optLong("goalTargetMinor", 0L),
+                        showOnSummaryScreen = obj.optBoolean("showOnSummaryScreen", true),
                         updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
                     )
                 )
@@ -1150,6 +1156,9 @@ object BackupManager {
                         initialBalanceMinor = o.optLong("initialBalanceMinor", 0L),
                         colorHex = o.optLong("colorHex", 0xFFFF8B1F),
                         isDefault = o.optBoolean("isDefault", false),
+                        isGoalWallet = o.optBoolean("isGoalWallet", false),
+                        goalTargetMinor = o.optLong("goalTargetMinor", 0L),
+                        showOnSummaryScreen = o.optBoolean("showOnSummaryScreen", true),
                         updatedAt = o.optLong("updatedAt", System.currentTimeMillis())
                     )
                 )
