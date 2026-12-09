@@ -2,6 +2,8 @@
     <string name="app_name">Citra</string>
     <string name="widget_habits_name">Citra Hábitos</string>
     <string name="widget_habits_desc">Acompanhe seus hábitos e faça check-in rápido direto da tela inicial.</string>
+    <string name="widget_tasks_name">Citra Tarefas</string>
+    <string name="widget_tasks_desc">Acompanhe suas tarefas pendentes organizadas por data e prioridade direto da tela inicial.</string>
     <string name="widget_timer_name">Citra Pomodoro</string>
     <string name="widget_timer_desc">Controle e inicie suas sessões de foco com um toque.</string>
     <string name="widget_note_preview_name">Citra Nota em Destaque</string>

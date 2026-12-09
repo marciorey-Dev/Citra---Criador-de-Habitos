@@ -6,10 +6,24 @@ import kotlinx.coroutines.flow.Flow
 
 @Dao
 interface TaskDao {
-    @Query("SELECT * FROM tasks ORDER BY isCompleted ASC, priority ASC, createdAt DESC")
+    @Query(
+        """
+        SELECT * FROM tasks
+        ORDER BY
+            CASE WHEN isCompleted = 0 AND isWontDo = 0 THEN 0 ELSE 1 END ASC,
+            CASE WHEN isCompleted = 0 AND isWontDo = 0 THEN priority ELSE 0 END ASC,
+            CASE
+                WHEN isCompleted = 1 THEN COALESCE(completedAt, 0)
+                WHEN isWontDo = 1 THEN COALESCE(wontDoAt, 0)
+                ELSE 0
+            END DESC,
+            createdAt DESC,
+            id DESC
+        """
+    )
     fun getAllTasks(): Flow<List<Task>>
 
-    @Query("SELECT * FROM tasks WHERE isCompleted = 0 ORDER BY priority ASC, createdAt DESC")
+    @Query("SELECT * FROM tasks WHERE isCompleted = 0 AND isWontDo = 0 ORDER BY priority ASC, createdAt DESC")
     fun getPendingTasks(): Flow<List<Task>>
 
     @Query("SELECT * FROM tasks WHERE id = :id LIMIT 1")

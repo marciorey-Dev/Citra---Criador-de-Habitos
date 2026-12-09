@@ -26,7 +26,7 @@
             android:layout_marginStart="6dp"
             android:layout_weight="1"
             android:text="Notas Recentes"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_text_primary"
             android:textSize="14sp"
             android:textStyle="bold" />
 
@@ -61,7 +61,7 @@
         android:layout_width="match_parent"
         android:layout_height="1dp"
         android:layout_marginVertical="6dp"
-        android:background="#3B3732"
+        android:background="@color/widget_divider"
         android:importantForAccessibility="no" />
 
     <!-- Empty view -->
@@ -72,7 +72,7 @@
         android:layout_weight="1"
         android:gravity="center"
         android:text="Nenhuma nota criada. Toque em '+ Nova' para escrever!"
-        android:textColor="#94A3B8"
+        android:textColor="@color/widget_text_muted"
         android:textSize="12sp"
         android:visibility="gone" />
 

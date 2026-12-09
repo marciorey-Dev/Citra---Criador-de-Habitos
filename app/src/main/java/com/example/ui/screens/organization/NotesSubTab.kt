@@ -2334,7 +2334,7 @@ fun NotesSubTab(
             message = "Os itens selecionados, seus ficheiros .md e mídias exclusivas serão excluídos definitivamente. Esta ação não pode ser desfeita.",
             confirmButtonText = "Excluir Para Sempre",
             onConfirm = {
-                selectedNotes.forEach { viewModel.permanentlyDeleteNote(it, context) }
+                viewModel.permanentlyDeleteNotes(selectedNotes, context)
                 selectedNoteIds = emptySet()
                 showBatchPermanentDeleteConfirm = false
             },

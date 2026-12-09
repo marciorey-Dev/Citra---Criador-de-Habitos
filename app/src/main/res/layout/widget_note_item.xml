@@ -21,7 +21,7 @@
             android:ellipsize="end"
             android:maxLines="1"
             android:text="Título da Nota"
-            android:textColor="#FFFFFF"
+            android:textColor="@color/widget_text_primary"
             android:textSize="13sp"
             android:textStyle="bold" />
 
@@ -34,7 +34,7 @@
             android:paddingHorizontal="6dp"
             android:paddingVertical="1dp"
             android:text="Geral"
-            android:textColor="#FF9E40"
+            android:textColor="@color/widget_accent_text"
             android:textSize="10sp" />
     </LinearLayout>
 
@@ -46,7 +46,7 @@
         android:ellipsize="end"
         android:maxLines="2"
         android:text="Trecho inicial da anotação..."
-        android:textColor="#CBD5E1"
+        android:textColor="@color/widget_text_secondary"
         android:textSize="11sp" />
 
 </LinearLayout>

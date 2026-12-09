@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Widget Dark Theme Colors -->
+    <color name="widget_bg">#FF1E1C1A</color>
+    <color name="widget_bg_stroke">#FF3B3732</color>
+    <color name="widget_card_bg">#FF2B2824</color>
+    <color name="widget_chip_bg">#FF38342E</color>
+    <color name="widget_divider">#FF3B3732</color>
+    <color name="widget_text_primary">#FFFFFFFF</color>
+    <color name="widget_text_secondary">#FFCBD5E1</color>
+    <color name="widget_text_muted">#FF94A3B8</color>
+    <color name="widget_accent_text">#FFFF9E40</color>
+    <color name="widget_check_off">#FF94A3B8</color>
+</resources>

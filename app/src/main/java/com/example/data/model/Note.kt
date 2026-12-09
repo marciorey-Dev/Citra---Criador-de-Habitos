@@ -56,7 +56,8 @@ enum class NoteDocumentType(val id: String, val label: String) {
         Index(value = ["uuid"]),
         Index(value = ["category"]),
         Index(value = ["associatedDate"]),
-        Index(value = ["updatedAt"])
+        Index(value = ["updatedAt"]),
+        Index(value = ["pendingPermanentDelete"])
     ]
 )
 data class Note(
@@ -74,6 +75,7 @@ data class Note(
     val backgroundBrightness: Float = 0.5f,
     val isDeleted: Boolean = false,
     val deletedAt: Long? = null,
+    val pendingPermanentDelete: Boolean = false,
     val isArchived: Boolean = false,
     val noteColor: String? = null,
     val documentType: String = NoteDocumentType.MARKDOWN.id,

@@ -47,7 +47,9 @@ import androidx.compose.ui.window.DialogProperties
 import com.example.data.model.Category
 import com.example.data.model.Task
 import com.example.data.model.TaskPriority
+import com.example.data.model.compareStruckOutTasksDesc
 import com.example.data.model.isReadyForMainList
+import com.example.data.model.isStruckOut
 import com.example.ui.MainViewModel
 import com.example.ui.components.ConfirmDeleteDialog
 import com.example.ui.theme.isAppDarkTheme
@@ -106,8 +108,17 @@ fun TasksSubTab(
             }
             if (matches) filtered.add(t)
         }
+        val orderedFiltered = when (filterMode) {
+            "COMPLETED", "WONT_DO" -> filtered.sortedWith(::compareStruckOutTasksDesc)
+            "ALL" -> {
+                val active = filtered.filter { !it.isStruckOut }
+                val struck = filtered.filter { it.isStruckOut }.sortedWith(::compareStruckOutTasksDesc)
+                active + struck
+            }
+            else -> filtered
+        }
         val pct = if (totalVisible == 0) 0 else (completed * 100) / totalVisible
-        Triple(listOf(pending, completed, wontDo, future, pct), filtered, totalVisible)
+        Triple(listOf(pending, completed, wontDo, future, pct), orderedFiltered, totalVisible)
     }
     val counts = taskSummary.first
     val pendingCount = counts[0]

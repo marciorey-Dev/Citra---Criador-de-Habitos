@@ -23,4 +23,7 @@ interface NoteVersionDao {
 
     @Query("DELETE FROM note_versions WHERE noteId = :noteId")
     suspend fun deleteVersionsForNote(noteId: Long)
+
+    @Query("DELETE FROM note_versions WHERE noteId IN (:noteIds)")
+    suspend fun deleteVersionsForNotes(noteIds: List<Long>)
 }

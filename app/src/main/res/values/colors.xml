@@ -7,4 +7,16 @@
     <color name="teal_700">#FF018786</color>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+
+    <!-- Widget Light Theme Colors -->
+    <color name="widget_bg">#FFFFFDF9</color>
+    <color name="widget_bg_stroke">#FFE6DDD0</color>
+    <color name="widget_card_bg">#FFF5EFE6</color>
+    <color name="widget_chip_bg">#FFFFE8D1</color>
+    <color name="widget_divider">#FFE6DDD0</color>
+    <color name="widget_text_primary">#FF1C1917</color>
+    <color name="widget_text_secondary">#FF44403C</color>
+    <color name="widget_text_muted">#FF78716C</color>
+    <color name="widget_accent_text">#FFD95B00</color>
+    <color name="widget_check_off">#FF78716C</color>
 </resources>

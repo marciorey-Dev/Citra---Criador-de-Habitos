@@ -74,6 +74,7 @@ object AutoDeviceStorageManager {
                     put("focusMinutesCompleted", t.focusMinutesCompleted)
                     put("isDisruptive", t.isDisruptive)
                     put("isWontDo", t.isWontDo)
+                    put("wontDoAt", t.wontDoAt ?: JSONObject.NULL)
                     put("syncToCalendar", t.syncToCalendar)
                     put("calendarEventId", t.calendarEventId ?: JSONObject.NULL)
                     put("lastCalendarSyncAt", t.lastCalendarSyncAt ?: JSONObject.NULL)
@@ -234,6 +235,7 @@ object AutoDeviceStorageManager {
                         focusMinutesCompleted = o.optInt("focusMinutesCompleted", 0),
                         isDisruptive = o.optBoolean("isDisruptive", false),
                         isWontDo = o.optBoolean("isWontDo", false),
+                        wontDoAt = if (o.isNull("wontDoAt")) null else o.optLong("wontDoAt"),
                         syncToCalendar = o.optBoolean("syncToCalendar", true),
                         calendarEventId = if (o.isNull("calendarEventId")) null else o.optLong("calendarEventId"),
                         lastCalendarSyncAt = if (o.isNull("lastCalendarSyncAt")) null else o.optLong("lastCalendarSyncAt"),

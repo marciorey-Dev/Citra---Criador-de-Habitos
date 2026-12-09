@@ -1556,6 +1556,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     sourceExternalEventKey = sourceExternalEventKey
                 )
             )
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             _userMessage.emit("Tarefa criada com sucesso!")
             if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
                 refreshExternalCalendarEvents(_selectedCalendarDate.value)
@@ -1566,6 +1567,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun updateTask(task: Task) {
         viewModelScope.launch {
             repository.updateTask(task)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             _userMessage.emit("Tarefa atualizada!")
             if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
                 refreshExternalCalendarEvents(_selectedCalendarDate.value)
@@ -1576,11 +1578,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setTaskWontDo(task: Task, wontDo: Boolean) {
         viewModelScope.launch {
             vibrate(40)
+            val now = System.currentTimeMillis()
             val updated = task.copy(
                 isWontDo = wontDo,
-                isCompleted = if (wontDo) false else task.isCompleted
+                wontDoAt = if (wontDo) now else null,
+                isCompleted = if (wontDo) false else task.isCompleted,
+                completedAt = if (wontDo) null else task.completedAt
             )
             repository.updateTask(updated)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             if (wontDo) {
                 _userMessage.emit("Tarefa marcada como 'Não vou fazer'")
             } else {
@@ -1597,6 +1603,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             vibrate(35)
             val isDone = repository.toggleTaskCompleted(task)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             if (isDone) {
                 _userMessage.emit("Tarefa '${task.title}' concluída!")
             }
@@ -1667,6 +1674,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (matchingTask != null && matchingTask.isCompleted != isChecked) {
             viewModelScope.launch {
                 val toggled = repository.toggleTaskCompleted(matchingTask)
+                com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
                 if (toggled) {
                     val soundSetting = notificationSettings.value.taskSoundUri.ifBlank { notificationSettings.value.taskSound }
                     if (soundSetting.isNotBlank()) {
@@ -1710,7 +1718,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
 
                 val dbWarmupJob = launch {
-                    // Reconcile and deduplicate local notes seamlessly
+                    // Resume interrupted background trash cleanup and reconcile/deduplicate local notes
+                    try {
+                        com.example.data.backup.EmptyTrashWorker.enqueueIfPending(context)
+                    } catch (_: Exception) {}
                     try {
                         repository.deduplicateLocalNotes()
                     } catch (_: Exception) {}
@@ -2466,6 +2477,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun deleteTask(task: Task) {
         viewModelScope.launch {
             repository.deleteTask(task)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             if (task.calendarEventId != null || task.syncToCalendar) {
                 com.example.calendar.CalendarContractSyncEngine.deleteTaskEvent(
                     context = getApplication(),
@@ -3031,35 +3043,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun permanentlyDeleteNote(note: Note, context: Context? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             val ctx = context ?: getApplication()
-            val allNotesBefore = repository.getAllNotesSync()
-            val survivingNotes = allNotesBefore.filter { it.id != note.id }
-
-            if (note.isExternalDocument) {
-                com.example.util.ExternalDocumentUriHelper.releasePersistableReadPermissionIfUnused(
-                    ctx,
-                    note.externalUri,
-                    survivingNotes
-                )
-                com.example.util.ExternalDocumentUriHelper.deleteInternalImportedDocumentIfUnused(
-                    ctx,
-                    note.externalUri,
-                    survivingNotes
-                )
-            } else {
-                com.example.util.CitraDocsFileManager.deleteNoteMarkdown(ctx, note.title, note.uuid)
-                val candidateMedia = com.example.util.MediaStorageHelper.extractAllReferencedLocalMediaPaths(note)
-                val protectedUris = listOfNotNull(
-                    preferencesManager.appBgUri.value,
-                    preferencesManager.userPhotoPath.value
-                ).toSet()
-                com.example.util.MediaStorageHelper.deleteUnreferencedMediaFiles(
-                    context = ctx,
-                    candidatePaths = candidateMedia,
-                    survivingNotes = survivingNotes,
-                    protectedUris = protectedUris
-                )
-            }
-            repository.permanentlyDeleteNote(note)
+            repository.markNotesPendingPermanentDelete(listOf(note))
+            com.example.data.backup.EmptyTrashWorker.enqueue(ctx)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(ctx)
             val msg = when (val dt = note.resolvedDocumentType) {
                 NoteDocumentType.PDF -> "PDF removido definitivamente do Citra."
                 NoteDocumentType.DOCX -> "Word (.docx) removido definitivamente do Citra."
@@ -3071,53 +3057,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun permanentlyDeleteNotes(notesToDelete: List<Note>, context: Context? = null) {
+        if (notesToDelete.isEmpty()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = context ?: getApplication()
+            val marked = repository.markNotesPendingPermanentDelete(notesToDelete)
+            if (marked > 0) {
+                com.example.data.backup.EmptyTrashWorker.enqueue(ctx)
+                com.example.widget.CitraWidgetHelper.updateAllWidgets(ctx)
+                _userMessage.emit("$marked itens removidos definitivamente.")
+            }
+        }
+    }
+
     fun emptyNoteTrash(context: Context? = null) {
         viewModelScope.launch(Dispatchers.IO) {
             val currentTrash = trashNotes.value
-            if (currentTrash.isEmpty()) return@launch
             val ctx = context ?: getApplication()
-            val deletedIds = currentTrash.map { it.id }.toSet()
-            val survivingNotes = repository.getAllNotesSync().filter { it.id !in deletedIds }
-            val candidateMedia = mutableSetOf<String>()
-
             currentTrash.forEach { note ->
-                if (note.isExternalDocument) {
-                    com.example.util.ExternalDocumentUriHelper.releasePersistableReadPermissionIfUnused(
-                        ctx,
-                        note.externalUri,
-                        survivingNotes
-                    )
-                    com.example.util.ExternalDocumentUriHelper.deleteInternalImportedDocumentIfUnused(
-                        ctx,
-                        note.externalUri,
-                        survivingNotes
-                    )
-                } else {
-                    com.example.util.CitraDocsFileManager.deleteNoteMarkdown(ctx, note.title, note.uuid)
-                    candidateMedia.addAll(com.example.util.MediaStorageHelper.extractAllReferencedLocalMediaPaths(note))
-                }
-                repository.permanentlyDeleteNote(note)
+                com.example.util.CitraPersistenceQueue.cancelPendingMarkdownSave(note.uuid, note.title)
             }
-
-            if (candidateMedia.isNotEmpty()) {
-                val protectedUris = listOfNotNull(
-                    preferencesManager.appBgUri.value,
-                    preferencesManager.userPhotoPath.value
-                ).toSet()
-                com.example.util.MediaStorageHelper.deleteUnreferencedMediaFiles(
-                    context = ctx,
-                    candidatePaths = candidateMedia,
-                    survivingNotes = survivingNotes,
-                    protectedUris = protectedUris
-                )
-            }
-            _userMessage.emit("Lixeira esvaziada (${currentTrash.size} itens e arquivos locais apagados definitivamente).")
+            val hiddenCount = repository.markTrashPendingPermanentDelete()
+            if (hiddenCount <= 0) return@launch
+            com.example.data.backup.EmptyTrashWorker.enqueue(ctx)
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(ctx)
+            _userMessage.emit("Lixeira esvaziada ($hiddenCount ${if (hiddenCount == 1) "item removido" else "itens removidos"}). Limpeza em segundo plano.")
         }
     }
 
     fun deleteAllTasks() {
         viewModelScope.launch {
             repository.deleteAllTasks()
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             _userMessage.emit("Todas as tarefas foram apagadas.")
         }
     }

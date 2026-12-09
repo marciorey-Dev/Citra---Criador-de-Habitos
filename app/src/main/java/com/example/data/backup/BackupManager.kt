@@ -94,6 +94,7 @@ object BackupManager {
                 put("loopAlarm", t.loopAlarm)
                 put("isDisruptive", t.isDisruptive)
                 put("isWontDo", t.isWontDo)
+                put("wontDoAt", t.wontDoAt ?: JSONObject.NULL)
                 put("syncToCalendar", t.syncToCalendar)
                 put("calendarEventId", t.calendarEventId ?: JSONObject.NULL)
                 put("lastCalendarSyncAt", t.lastCalendarSyncAt ?: JSONObject.NULL)
@@ -462,6 +463,7 @@ object BackupManager {
                         loopAlarm = obj.optBoolean("loopAlarm", false),
                         isDisruptive = obj.optBoolean("isDisruptive", false),
                         isWontDo = obj.optBoolean("isWontDo", false),
+                        wontDoAt = if (obj.isNull("wontDoAt")) null else obj.optLong("wontDoAt"),
                         syncToCalendar = obj.optBoolean("syncToCalendar", true),
                         calendarEventId = if (obj.isNull("calendarEventId")) null else obj.optLong("calendarEventId"),
                         lastCalendarSyncAt = if (obj.isNull("lastCalendarSyncAt")) null else obj.optLong("lastCalendarSyncAt"),

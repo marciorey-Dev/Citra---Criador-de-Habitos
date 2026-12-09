@@ -11,7 +11,6 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.animateOffsetAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -52,11 +51,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -638,15 +639,11 @@ fun ExternalPdfReaderScreen(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
+    val latestZoom by rememberUpdatedState(zoomScale)
     val animatedScale by animateFloatAsState(
         targetValue = zoomScale,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "pdf_zoom_scale"
-    )
-    val animatedPan by animateOffsetAsState(
-        targetValue = panOffset,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "pdf_zoom_pan"
     )
 
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -891,16 +888,18 @@ fun ExternalPdfReaderScreen(
                     if (zoomScale > 1.02f) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            val maxX = (viewportSize.width * (zoomScale - 1f)) / 2f
-                            val maxY = (viewportSize.height * (zoomScale - 1f)) / 2f
-                            val nextX = (panOffset.x + dragAmount.x).coerceIn(-maxX, maxX)
-                            val desiredY = panOffset.y + dragAmount.y
+                            val currentZoom = latestZoom.coerceAtLeast(1.02f)
+                            val boostedDelta = computeZoomPanDelta(dragAmount, change.type, currentZoom)
+                            val maxX = (viewportSize.width * (currentZoom - 1f)) / 2f
+                            val maxY = (viewportSize.height * (currentZoom - 1f)) / 2f
+                            val nextX = (panOffset.x + boostedDelta.x).coerceIn(-maxX, maxX)
+                            val desiredY = panOffset.y + boostedDelta.y
                             val nextY = desiredY.coerceIn(-maxY, maxY)
                             panOffset = Offset(x = nextX, y = nextY)
                             val overflowY = desiredY - nextY
                             if (kotlin.math.abs(overflowY) > 0.5f) {
                                 coroutineScope.launch {
-                                    listState.scrollBy(-overflowY)
+                                    listState.scrollBy(-overflowY / currentZoom)
                                 }
                             }
                         }
@@ -923,21 +922,19 @@ fun ExternalPdfReaderScreen(
                     val density = LocalDensity.current
                     val zoomPercent = (zoomScale * 100).toInt()
                     val renderBucket = when {
-                        zoomPercent <= 115 -> 100
-                        zoomPercent <= 185 -> 150
-                        zoomPercent <= 275 -> 225
-                        else -> 300
+                        zoomPercent <= 115 -> 135
+                        zoomPercent <= 185 -> 200
+                        zoomPercent <= 275 -> 285
+                        else -> 360
                     }
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val isLiteMode = com.example.util.LocalCitraLiteMode.current
-                        val baseWidthPx = with(density) { (maxWidth - 24.dp).toPx().toInt().coerceAtLeast(480) }
-                        val maxPdfCap = if (isLiteMode) {
-                            if (renderBucket <= 100) com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX else 1080
-                        } else {
-                            2600
-                        }
-                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f)).toInt().coerceAtMost(maxPdfCap)
+                        val baseWidthPx = with(density) { (maxWidth - 24.dp).toPx().toInt().coerceAtLeast(720) }
+                        val maxPdfCap = if (isLiteMode) 2200 else 3600
+                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f))
+                            .toInt()
+                            .coerceIn(1080, maxPdfCap)
                         val displayWidthDp = (maxWidth - 24.dp)
 
                         LazyColumn(
@@ -947,8 +944,8 @@ fun ExternalPdfReaderScreen(
                                 .graphicsLayer(
                                     scaleX = animatedScale,
                                     scaleY = animatedScale,
-                                    translationX = animatedPan.x,
-                                    translationY = animatedPan.y
+                                    translationX = panOffset.x,
+                                    translationY = panOffset.y
                                 ),
                             contentPadding = PaddingValues(
                                 start = 12.dp,
@@ -1170,9 +1167,9 @@ private fun PdfPageCard(
     displayWidthDp: androidx.compose.ui.unit.Dp
 ) {
     val isLiteMode = com.example.util.LocalCitraLiteMode.current
-    val cacheKey = "${pageIndex}_${renderBucket}_${if (isLiteMode) "lite" else "full"}"
-    var renderedBitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
-    var renderFailed by remember(cacheKey) { mutableStateOf(false) }
+    val cacheKey = "${pageIndex}_${renderBucket}"
+    var renderedBitmap by remember(pageIndex) { mutableStateOf(bitmapCache.get(cacheKey)) }
+    var renderFailed by remember(pageIndex) { mutableStateOf(false) }
     var retryTrigger by remember(cacheKey) { mutableIntStateOf(0) }
 
     LaunchedEffect(renderer, cacheKey, targetWidthPx, retryTrigger) {
@@ -1189,10 +1186,16 @@ private fun PdfPageCard(
                 bitmapCache.get(cacheKey)?.takeIf { !it.isRecycled } ?: try {
                     renderer.openPage(pageIndex).use { page ->
                         val ratio = page.height.toFloat() / page.width.coerceAtLeast(1).toFloat()
-                        val w = targetWidthPx.coerceAtLeast(360)
-                        val h = (w * ratio).toInt().coerceIn(360, if (isLiteMode) 1440 else 3200)
-                        // Android PdfRenderer.Page.render strictly requires Bitmap.Config.ARGB_8888
-                        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        val w = targetWidthPx.coerceAtLeast(720)
+                        val h = (w * ratio).toInt().coerceIn(360, if (isLiteMode) 3400 else 5400)
+                        val out = try {
+                            // Android PdfRenderer.Page.render strictly requires Bitmap.Config.ARGB_8888
+                            Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                        } catch (_: OutOfMemoryError) {
+                            val fw = (w * 0.65f).toInt().coerceIn(480, 1440)
+                            val fh = (fw * ratio).toInt().coerceIn(360, 2200)
+                            Bitmap.createBitmap(fw, fh, Bitmap.Config.ARGB_8888)
+                        }
                         out.eraseColor(AndroidColor.WHITE)
                         page.render(out, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
                         if (!isDisposed.get()) {
@@ -1209,7 +1212,7 @@ private fun PdfPageCard(
             if (bmp != null) {
                 renderedBitmap = bmp
                 renderFailed = false
-            } else {
+            } else if (renderedBitmap == null) {
                 renderFailed = true
             }
         }
@@ -1231,6 +1234,7 @@ private fun PdfPageCard(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = "Página ${pageIndex + 1} de $pageCount",
                     contentScale = ContentScale.FillWidth,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxWidth()
                 )
             } else if (renderFailed) {
@@ -1327,16 +1331,14 @@ fun ExternalDocxReaderScreen(
         }
     }
 
-    val animatedScale by animateFloatAsState(
-        targetValue = zoomScale,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "docx_zoom_scale"
-    )
-    val animatedPan by animateOffsetAsState(
-        targetValue = panOffset,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "docx_zoom_pan"
-    )
+    val latestZoom by rememberUpdatedState(zoomScale)
+    val density = LocalDensity.current
+    val maxBaseDocWidthPx = with(density) { 780.dp.toPx() }
+    fun maxDocxPanX(targetScale: Float): Float {
+        if (viewportSize.width <= 0) return 0f
+        val baseW = minOf(viewportSize.width.toFloat(), maxBaseDocWidthPx)
+        return ((baseW * targetScale) - viewportSize.width.toFloat()).coerceAtLeast(0f) / 2f
+    }
 
     var parsedDoc by remember { mutableStateOf<DocxParsedDocument?>(null) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -1377,15 +1379,14 @@ fun ExternalDocxReaderScreen(
             zoomScale = 1f
             panOffset = Offset.Zero
         } else {
-            val center = Offset(viewportSize.width / 2f, viewportSize.height / 2f)
+            val centerX = viewportSize.width / 2f
             val factor = nextScale / current
-            val rawPan = tapOffset - center - (tapOffset - center - panOffset) * factor
-            val maxX = (viewportSize.width * (nextScale - 1f)) / 2f
-            val maxY = (viewportSize.height * (nextScale - 1f)) / 2f
+            val rawPanX = tapOffset.x - centerX - (tapOffset.x - centerX - panOffset.x) * factor
+            val maxX = maxDocxPanX(nextScale)
             zoomScale = nextScale
             panOffset = Offset(
-                x = rawPan.x.coerceIn(-maxX, maxX),
-                y = rawPan.y.coerceIn(-maxY, maxY)
+                x = rawPanX.coerceIn(-maxX, maxX),
+                y = 0f
             )
         }
     }
@@ -1546,13 +1547,17 @@ fun ExternalDocxReaderScreen(
                                     zoomScale = updated
                                     if (updated <= 1.02f) {
                                         panOffset = Offset.Zero
-                                    } else if (viewportSize.width > 0 && viewportSize.height > 0) {
-                                        val maxX = (viewportSize.width * (updated - 1f)) / 2f
-                                        val maxY = (viewportSize.height * (updated - 1f)) / 2f
+                                    } else {
+                                        val maxX = maxDocxPanX(updated)
                                         panOffset = Offset(
                                             x = (panOffset.x + panDelta.x).coerceIn(-maxX, maxX),
-                                            y = (panOffset.y + panDelta.y).coerceIn(-maxY, maxY)
+                                            y = 0f
                                         )
+                                        if (kotlin.math.abs(panDelta.y) > 0.5f) {
+                                            coroutineScope.launch {
+                                                listState.scrollBy(-panDelta.y)
+                                            }
+                                        }
                                     }
                                 }
                                 event.changes.forEach { it.consume() }
@@ -1565,16 +1570,14 @@ fun ExternalDocxReaderScreen(
                     if (zoomScale > 1.02f && !isEditingDocx) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            val maxX = (viewportSize.width * (zoomScale - 1f)) / 2f
-                            val maxY = (viewportSize.height * (zoomScale - 1f)) / 2f
-                            val nextX = (panOffset.x + dragAmount.x).coerceIn(-maxX, maxX)
-                            val desiredY = panOffset.y + dragAmount.y
-                            val nextY = desiredY.coerceIn(-maxY, maxY)
-                            panOffset = Offset(x = nextX, y = nextY)
-                            val overflowY = desiredY - nextY
-                            if (kotlin.math.abs(overflowY) > 0.5f) {
+                            val currentZoom = latestZoom.coerceAtLeast(1.02f)
+                            val boostedDelta = computeZoomPanDelta(dragAmount, change.type, currentZoom)
+                            val maxX = maxDocxPanX(currentZoom)
+                            val nextX = (panOffset.x + boostedDelta.x).coerceIn(-maxX, maxX)
+                            panOffset = Offset(x = nextX, y = 0f)
+                            if (kotlin.math.abs(boostedDelta.y) > 0.5f) {
                                 coroutineScope.launch {
-                                    listState.scrollBy(-overflowY)
+                                    listState.scrollBy(-boostedDelta.y)
                                 }
                             }
                         }
@@ -1617,83 +1620,93 @@ fun ExternalDocxReaderScreen(
                             )
                         }
                     } else {
-                        LazyColumn(
-                            state = listState,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .widthIn(max = 780.dp)
-                                .align(Alignment.TopCenter)
-                                .graphicsLayer(
-                                    scaleX = animatedScale,
-                                    scaleY = animatedScale,
-                                    translationX = animatedPan.x,
-                                    translationY = animatedPan.y
+                        val effectiveZoom = if (isEditingDocx) 1f else zoomScale.coerceIn(0.85f, 3.5f)
+                        val effectiveDocxFontScale = textScale * effectiveZoom
+                        BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                            val baseSheetWidthDp = minOf(maxWidth, 780.dp)
+                            val zoomedSheetWidthDp = (baseSheetWidthDp * effectiveZoom).coerceAtLeast(220.dp)
+                            LazyColumn(
+                                state = listState,
+                                modifier = Modifier
+                                    .fillMaxHeight()
+                                    .requiredWidth(zoomedSheetWidthDp)
+                                    .align(Alignment.TopCenter)
+                                    .graphicsLayer(
+                                        translationX = if (isEditingDocx) 0f else panOffset.x
+                                    ),
+                                contentPadding = PaddingValues(
+                                    start = 12.dp,
+                                    end = 12.dp,
+                                    top = topSpacer,
+                                    bottom = bottomSpacer
                                 ),
-                            contentPadding = PaddingValues(
-                                start = 12.dp,
-                                end = 12.dp,
-                                top = topSpacer,
-                                bottom = bottomSpacer
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(16.dp)
-                        ) {
-                            itemsIndexed(pageChunks) { pageIdx, pageBlocks ->
-                                // Fixed White Paper Sheet regardless of app theme
-                                Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color.White,
-                                    shadowElevation = 4.dp,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .border(0.75.dp, Color(0xFFD1D5DB), RoundedCornerShape(6.dp))
-                                        .testTag("docx_white_paper_page_$pageIdx")
-                                ) {
-                                    Column(
+                                verticalArrangement = Arrangement.spacedBy((16f * effectiveZoom).dp)
+                            ) {
+                                itemsIndexed(pageChunks) { pageIdx, pageBlocks ->
+                                    // Fixed White Paper Sheet regardless of app theme — vector text scales natively (no raster blur)
+                                    Surface(
+                                        shape = RoundedCornerShape(6.dp),
+                                        color = Color.White,
+                                        shadowElevation = 4.dp,
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .onSizeChanged { sz ->
-                                                if (docxPageHeightsPx[pageIdx] != sz.height) {
-                                                    docxPageHeightsPx[pageIdx] = sz.height
-                                                    docxLayoutVersion++
-                                                }
-                                            }
-                                            .padding(horizontal = 22.dp, vertical = 26.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            .border(0.75.dp, Color(0xFFD1D5DB), RoundedCornerShape(6.dp))
+                                            .testTag("docx_white_paper_page_$pageIdx")
                                     ) {
-                                        pageBlocks.forEachIndexed { blkIdx, block ->
-                                            val blockMod = if (block is DocxBlock.Heading) {
-                                                Modifier.onGloballyPositioned { coords ->
-                                                    val y = coords.positionInParent().y.toInt()
-                                                    val hId = "docx_h_${pageIdx}_$blkIdx"
-                                                    if (docxHeadingYInPage[hId] != y) {
-                                                        docxHeadingYInPage[hId] = y
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onSizeChanged { sz ->
+                                                    if (docxPageHeightsPx[pageIdx] != sz.height) {
+                                                        docxPageHeightsPx[pageIdx] = sz.height
                                                         docxLayoutVersion++
                                                     }
                                                 }
-                                            } else {
-                                                Modifier
-                                            }
-                                            Box(modifier = blockMod) {
-                                                if (isEditingDocx) {
-                                                    DocxEditableBlockItem(
-                                                        block = block,
-                                                        fontScale = textScale,
-                                                        editedTexts = editedTexts
-                                                    )
+                                                .padding(
+                                                    horizontal = (22f * effectiveZoom).dp,
+                                                    vertical = (26f * effectiveZoom).dp
+                                                ),
+                                            verticalArrangement = Arrangement.spacedBy((10f * effectiveZoom).dp)
+                                        ) {
+                                            pageBlocks.forEachIndexed { blkIdx, block ->
+                                                val blockMod = if (block is DocxBlock.Heading) {
+                                                    Modifier.onGloballyPositioned { coords ->
+                                                        val y = coords.positionInParent().y.toInt()
+                                                        val hId = "docx_h_${pageIdx}_$blkIdx"
+                                                        if (docxHeadingYInPage[hId] != y) {
+                                                            docxHeadingYInPage[hId] = y
+                                                            docxLayoutVersion++
+                                                        }
+                                                    }
                                                 } else {
-                                                    DocxReadOnlyBlockItem(block = block, fontScale = textScale)
+                                                    Modifier
+                                                }
+                                                Box(modifier = blockMod) {
+                                                    if (isEditingDocx) {
+                                                        DocxEditableBlockItem(
+                                                            block = block,
+                                                            fontScale = textScale,
+                                                            editedTexts = editedTexts
+                                                        )
+                                                    } else {
+                                                        DocxReadOnlyBlockItem(
+                                                            block = block,
+                                                            fontScale = effectiveDocxFontScale,
+                                                            layoutZoom = effectiveZoom
+                                                        )
+                                                    }
                                                 }
                                             }
-                                        }
-                                        if (pageChunks.size > 1) {
-                                            Spacer(modifier = Modifier.height(6.dp))
-                                            Text(
-                                                text = "${pageIdx + 1} / ${pageChunks.size}",
-                                                fontSize = 11.sp,
-                                                color = Color(0xFF94A3B8),
-                                                textAlign = TextAlign.End,
-                                                modifier = Modifier.fillMaxWidth()
-                                            )
+                                            if (pageChunks.size > 1) {
+                                                Spacer(modifier = Modifier.height(6.dp))
+                                                Text(
+                                                    text = "${pageIdx + 1} / ${pageChunks.size}",
+                                                    fontSize = (11f * effectiveZoom).sp,
+                                                    color = Color(0xFF94A3B8),
+                                                    textAlign = TextAlign.End,
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -2265,7 +2278,8 @@ private fun parseDocxHexColorOrNull(hex: String?): Color? {
 @Composable
 private fun DocxReadOnlyBlockItem(
     block: DocxBlock,
-    fontScale: Float
+    fontScale: Float,
+    layoutZoom: Float = 1f
 ) {
     // White-paper aesthetic: fixed dark ink & bright sheet surfaces regardless of Dark Mode
     val linkColor = Color(0xFF2563EB)
@@ -2549,7 +2563,7 @@ private fun DocxReadOnlyBlockItem(
                                         .fillMaxHeight()
                                         .background(cellBg)
                                         .border(0.5.dp, borderCol)
-                                        .widthIn(min = 96.dp, max = 240.dp)
+                                        .widthIn(min = (96f * layoutZoom).dp, max = (240f * layoutZoom).dp)
                                         .padding(horizontal = 10.dp, vertical = 8.dp)
                                 ) {
                                     Text(
@@ -2576,7 +2590,7 @@ private fun DocxReadOnlyBlockItem(
                                             .fillMaxHeight()
                                             .background(cellBg)
                                             .border(0.5.dp, borderCol)
-                                            .widthIn(min = 96.dp, max = 240.dp)
+                                            .widthIn(min = (96f * layoutZoom).dp, max = (240f * layoutZoom).dp)
                                             .padding(horizontal = 10.dp, vertical = 7.dp)
                                     ) {
                                         Text(
@@ -2609,14 +2623,11 @@ private fun DocxReadOnlyBlockItem(
 
         is DocxBlock.Image -> {
             val isLiteModeDocx = com.example.util.LocalCitraLiteMode.current
-            val decodedBitmap: ImageBitmap? = remember(block.mediaPath, block.bytes?.size, isLiteModeDocx) {
+            val targetImageBucket = if (layoutZoom <= 1.25f) 1440 else 2400
+            val decodedBitmap: ImageBitmap? = remember(block.mediaPath, block.bytes?.size, targetImageBucket, isLiteModeDocx) {
                 block.bytes?.let { bytes ->
                     try {
-                        val maxDocxDim = if (isLiteModeDocx) {
-                            com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX
-                        } else {
-                            1440
-                        }
+                        val maxDocxDim = if (isLiteModeDocx) minOf(targetImageBucket, 1800) else targetImageBucket
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
                         var sample = 1
@@ -2625,7 +2636,7 @@ private fun DocxReadOnlyBlockItem(
                         }
                         val opts = BitmapFactory.Options().apply {
                             inSampleSize = sample
-                            inPreferredConfig = if (isLiteModeDocx) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
+                            inPreferredConfig = Bitmap.Config.ARGB_8888
                         }
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)?.asImageBitmap()
                     } catch (_: Throwable) {
@@ -2646,6 +2657,7 @@ private fun DocxReadOnlyBlockItem(
                             bitmap = decodedBitmap,
                             contentDescription = block.alt.ifBlank { "Imagem do documento" },
                             contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .weight(imgFraction)
                                 .clip(RoundedCornerShape(8.dp))
@@ -2669,6 +2681,7 @@ private fun DocxReadOnlyBlockItem(
                             bitmap = decodedBitmap,
                             contentDescription = block.alt.ifBlank { "Imagem do documento" },
                             contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High,
                             modifier = Modifier
                                 .weight(imgFraction)
                                 .clip(RoundedCornerShape(8.dp))
@@ -2688,9 +2701,10 @@ private fun DocxReadOnlyBlockItem(
                         bitmap = decodedBitmap,
                         contentDescription = block.alt.ifBlank { "Imagem do documento" },
                         contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
                         modifier = Modifier
                             .fillMaxWidth((block.widthPercent / 100f).coerceIn(0.35f, 1f))
-                            .heightIn(max = 360.dp)
+                            .heightIn(max = (360f * layoutZoom).dp)
                             .clip(RoundedCornerShape(8.dp))
                     )
                 }
@@ -2785,15 +2799,11 @@ fun ExternalEbookReaderScreen(
     var panOffset by remember { mutableStateOf(Offset.Zero) }
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
 
+    val latestZoom by rememberUpdatedState(zoomScale)
     val animatedScale by animateFloatAsState(
         targetValue = zoomScale,
         animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
         label = "ebook_zoom_scale"
-    )
-    val animatedPan by animateOffsetAsState(
-        targetValue = panOffset,
-        animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
-        label = "ebook_zoom_pan"
     )
 
     var parsedEbook by remember { mutableStateOf<EbookDocument?>(null) }
@@ -2968,16 +2978,18 @@ fun ExternalEbookReaderScreen(
                     if (zoomScale > 1.02f) {
                         detectDragGestures { change, dragAmount ->
                             change.consume()
-                            val maxX = (viewportSize.width * (zoomScale - 1f)) / 2f
-                            val maxY = (viewportSize.height * (zoomScale - 1f)) / 2f
-                            val nextX = (panOffset.x + dragAmount.x).coerceIn(-maxX, maxX)
-                            val desiredY = panOffset.y + dragAmount.y
+                            val currentZoom = latestZoom.coerceAtLeast(1.02f)
+                            val boostedDelta = computeZoomPanDelta(dragAmount, change.type, currentZoom)
+                            val maxX = (viewportSize.width * (currentZoom - 1f)) / 2f
+                            val maxY = (viewportSize.height * (currentZoom - 1f)) / 2f
+                            val nextX = (panOffset.x + boostedDelta.x).coerceIn(-maxX, maxX)
+                            val desiredY = panOffset.y + boostedDelta.y
                             val nextY = desiredY.coerceIn(-maxY, maxY)
                             panOffset = Offset(x = nextX, y = nextY)
                             val overflowY = desiredY - nextY
                             if (kotlin.math.abs(overflowY) > 0.5f) {
                                 coroutineScope.launch {
-                                    listState.scrollBy(-overflowY)
+                                    listState.scrollBy(-overflowY / currentZoom)
                                 }
                             }
                         }
@@ -3015,21 +3027,19 @@ fun ExternalEbookReaderScreen(
                     val density = LocalDensity.current
                     val zoomPercent = (zoomScale * 100).toInt()
                     val renderBucket = when {
-                        zoomPercent <= 115 -> 100
-                        zoomPercent <= 185 -> 150
-                        zoomPercent <= 275 -> 225
-                        else -> 300
+                        zoomPercent <= 115 -> 135
+                        zoomPercent <= 185 -> 200
+                        zoomPercent <= 275 -> 285
+                        else -> 360
                     }
 
                     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
                         val isLiteMode = com.example.util.LocalCitraLiteMode.current
-                        val baseWidthPx = with(density) { (maxWidth - 24.dp).toPx().toInt().coerceAtLeast(480) }
-                        val maxEbookCap = if (isLiteMode) {
-                            if (renderBucket <= 100) com.example.util.DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX else 1080
-                        } else {
-                            1800
-                        }
-                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f)).toInt().coerceAtMost(maxEbookCap)
+                        val baseWidthPx = with(density) { (maxWidth - 24.dp).toPx().toInt().coerceAtLeast(720) }
+                        val maxEbookCap = if (isLiteMode) 2200 else 3600
+                        val targetWidthPx = (baseWidthPx * (renderBucket / 100f))
+                            .toInt()
+                            .coerceIn(1080, maxEbookCap)
                         val displayWidthDp = (maxWidth - 24.dp)
 
                         LazyColumn(
@@ -3039,8 +3049,8 @@ fun ExternalEbookReaderScreen(
                                 .graphicsLayer(
                                     scaleX = animatedScale,
                                     scaleY = animatedScale,
-                                    translationX = animatedPan.x,
-                                    translationY = animatedPan.y
+                                    translationX = panOffset.x,
+                                    translationY = panOffset.y
                                 ),
                             contentPadding = PaddingValues(
                                 start = 12.dp,
@@ -3242,9 +3252,8 @@ private fun EbookPageCard(
     renderBucket: Int,
     displayWidthDp: androidx.compose.ui.unit.Dp
 ) {
-    val isLiteMode = com.example.util.LocalCitraLiteMode.current
-    val cacheKey = "${pageIndex}_${renderBucket}_${if (isLiteMode) "lite" else "full"}"
-    var renderedBitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
+    val cacheKey = "${pageIndex}_${renderBucket}"
+    var renderedBitmap by remember(pageIndex) { mutableStateOf(bitmapCache.get(cacheKey)) }
 
     LaunchedEffect(document, cacheKey, targetWidthPx) {
         val cached = bitmapCache.get(cacheKey)
@@ -3253,8 +3262,7 @@ private fun EbookPageCard(
             return@LaunchedEffect
         }
         val bmp = withContext(Dispatchers.IO) {
-            val cfg = if (isLiteMode) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
-            EbookComicEngine.renderPageBitmap(document, pageIndex, targetWidthPx, cfg)?.also {
+            EbookComicEngine.renderPageBitmap(document, pageIndex, targetWidthPx, Bitmap.Config.ARGB_8888)?.also {
                 bitmapCache.put(cacheKey, it)
             }
         }
@@ -3279,6 +3287,7 @@ private fun EbookPageCard(
                     bitmap = bmp.asImageBitmap(),
                     contentDescription = "Página ${pageIndex + 1} de $pageCount",
                     contentScale = ContentScale.FillWidth,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxWidth()
                 )
             } else {
@@ -3308,4 +3317,15 @@ private fun EbookPageCard(
             }
         }
     }
+}
+
+internal fun computeZoomPanDelta(
+    dragAmount: Offset,
+    pointerType: PointerType,
+    zoomScale: Float
+): Offset {
+    val isMouseLike = pointerType == PointerType.Mouse
+    val baseGain = if (isMouseLike) 2.5f else 1.55f
+    val zoomFactor = 1f + ((zoomScale - 1f).coerceAtLeast(0f) * 0.30f)
+    return dragAmount * (baseGain * zoomFactor).coerceAtMost(4.25f)
 }

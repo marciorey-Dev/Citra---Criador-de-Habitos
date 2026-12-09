@@ -48,6 +48,36 @@ class CitraWidgetActionReceiver : BroadcastReceiver() {
                     }
                 }
             }
+            CitraWidgetHelper.ACTION_TOGGLE_TASK -> {
+                val taskId = intent.getLongExtra(CitraWidgetHelper.EXTRA_TASK_ID, -1L)
+                if (taskId > 0) {
+                    val pendingResult = goAsync()
+                    CoroutineScope(Dispatchers.IO).launch {
+                        try {
+                            val db = AppDatabase.getInstance(context)
+                            val repository = CitraRepository(context, db)
+                            val task = db.taskDao().getTaskById(taskId)
+                            if (task != null) {
+                                val isDone = repository.toggleTaskCompleted(task)
+                                CitraWidgetHelper.updateAllWidgets(context)
+
+                                Handler(Looper.getMainLooper()).post {
+                                    val msg = if (isDone) {
+                                        "${task.title} concluída!"
+                                    } else {
+                                        "${task.title} reaberta."
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        } catch (e: Exception) {
+                            e.printStackTrace()
+                        } finally {
+                            pendingResult.finish()
+                        }
+                    }
+                }
+            }
             CitraWidgetHelper.ACTION_UPDATE_WIDGETS -> {
                 CitraWidgetHelper.updateAllWidgets(context)
             }

@@ -11,11 +11,14 @@ object CitraWidgetHelper {
     const val ACTION_NAVIGATE_NEW_NOTE = "com.example.citra.NAVIGATE_NEW_NOTE"
     const val ACTION_NAVIGATE_OPEN_NOTE = "com.example.citra.NAVIGATE_OPEN_NOTE"
     const val ACTION_NAVIGATE_HABITS = "com.example.citra.NAVIGATE_HABITS"
+    const val ACTION_NAVIGATE_TASKS = "com.example.citra.NAVIGATE_TASKS"
     const val ACTION_TOGGLE_HABIT = "com.example.citra.TOGGLE_HABIT"
+    const val ACTION_TOGGLE_TASK = "com.example.citra.TOGGLE_TASK"
     const val ACTION_UPDATE_WIDGETS = "com.example.citra.UPDATE_WIDGETS"
 
     const val EXTRA_NOTE_ID = "com.example.citra.EXTRA_NOTE_ID"
     const val EXTRA_HABIT_ID = "com.example.citra.EXTRA_HABIT_ID"
+    const val EXTRA_TASK_ID = "com.example.citra.EXTRA_TASK_ID"
 
     fun updateAllWidgets(context: Context) {
         val appWidgetManager = AppWidgetManager.getInstance(context)
@@ -31,7 +34,18 @@ object CitraWidgetHelper {
             context.sendBroadcast(intent)
         }
 
-        // 2. Timer Widget
+        // 2. Tasks Widget
+        val tasksComponent = ComponentName(context, CitraTasksWidgetProvider::class.java)
+        val tasksIds = appWidgetManager.getAppWidgetIds(tasksComponent)
+        if (tasksIds.isNotEmpty()) {
+            val intent = Intent(context, CitraTasksWidgetProvider::class.java).apply {
+                action = AppWidgetManager.ACTION_APPWIDGET_UPDATE
+                putExtra(AppWidgetManager.EXTRA_APPWIDGET_IDS, tasksIds)
+            }
+            context.sendBroadcast(intent)
+        }
+
+        // 3. Timer Widget
         val timerComponent = ComponentName(context, CitraTimerWidgetProvider::class.java)
         val timerIds = appWidgetManager.getAppWidgetIds(timerComponent)
         if (timerIds.isNotEmpty()) {
@@ -42,7 +56,7 @@ object CitraWidgetHelper {
             context.sendBroadcast(intent)
         }
 
-        // 3. Note Preview Widget
+        // 4. Note Preview Widget
         val notePreviewComponent = ComponentName(context, CitraNotePreviewWidgetProvider::class.java)
         val notePreviewIds = appWidgetManager.getAppWidgetIds(notePreviewComponent)
         if (notePreviewIds.isNotEmpty()) {
@@ -53,7 +67,7 @@ object CitraWidgetHelper {
             context.sendBroadcast(intent)
         }
 
-        // 4. Notes List Widget
+        // 5. Notes List Widget
         val notesListComponent = ComponentName(context, CitraNotesListWidgetProvider::class.java)
         val notesListIds = appWidgetManager.getAppWidgetIds(notesListComponent)
         if (notesListIds.isNotEmpty()) {

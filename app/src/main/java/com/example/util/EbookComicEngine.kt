@@ -701,18 +701,37 @@ object EbookComicEngine {
         preferredConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
     ): Bitmap? {
         val page = document.pages.getOrNull(pageIndex) ?: return null
-        val safeWidth = targetWidthPx.coerceIn(180, 1800)
+        val safeWidth = targetWidthPx.coerceIn(180, 3600)
 
-        return when (page) {
-            is EbookPageContent.ImagePage -> renderImagePageBitmap(page.bytes, safeWidth)
-            is EbookPageContent.TextPage -> renderTextPageBitmap(
-                page = page,
-                pageNumber = pageIndex + 1,
-                totalPages = document.pages.size,
-                bookTitle = document.title,
-                targetWidthPx = safeWidth,
-                preferredConfig = preferredConfig
-            )
+        return try {
+            when (page) {
+                is EbookPageContent.ImagePage -> renderImagePageBitmap(page.bytes, safeWidth, preferredConfig)
+                is EbookPageContent.TextPage -> renderTextPageBitmap(
+                    page = page,
+                    pageNumber = pageIndex + 1,
+                    totalPages = document.pages.size,
+                    bookTitle = document.title,
+                    targetWidthPx = safeWidth,
+                    preferredConfig = preferredConfig
+                )
+            }
+        } catch (_: OutOfMemoryError) {
+            val fallbackWidth = (safeWidth * 0.65f).toInt().coerceIn(240, 1440)
+            try {
+                when (page) {
+                    is EbookPageContent.ImagePage -> renderImagePageBitmap(page.bytes, fallbackWidth, Bitmap.Config.ARGB_8888)
+                    is EbookPageContent.TextPage -> renderTextPageBitmap(
+                        page = page,
+                        pageNumber = pageIndex + 1,
+                        totalPages = document.pages.size,
+                        bookTitle = document.title,
+                        targetWidthPx = fallbackWidth,
+                        preferredConfig = Bitmap.Config.ARGB_8888
+                    )
+                }
+            } catch (_: Throwable) {
+                null
+            }
         }
     }
 
@@ -733,7 +752,7 @@ object EbookComicEngine {
             } ?: return null
 
             if (parsed.coverBytes != null) {
-                renderImagePageBitmap(parsed.coverBytes, effectiveWidth)
+                renderImagePageBitmap(parsed.coverBytes, effectiveWidth, effectiveConfig)
             } else {
                 renderPageBitmap(parsed, 0, effectiveWidth, effectiveConfig)
             }
@@ -742,7 +761,11 @@ object EbookComicEngine {
         }
     }
 
-    private fun renderImagePageBitmap(imageBytes: ByteArray, targetWidthPx: Int): Bitmap? {
+    private fun renderImagePageBitmap(
+        imageBytes: ByteArray,
+        targetWidthPx: Int,
+        preferredConfig: Bitmap.Config = Bitmap.Config.ARGB_8888
+    ): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
@@ -751,9 +774,10 @@ object EbookComicEngine {
         while (bounds.outWidth / (sampleSize * 2) >= targetWidthPx) {
             sampleSize *= 2
         }
+        val safeConfig = if (preferredConfig == Bitmap.Config.RGB_565) Bitmap.Config.RGB_565 else Bitmap.Config.ARGB_8888
         val decodeOpts = BitmapFactory.Options().apply {
             inSampleSize = sampleSize
-            inPreferredConfig = Bitmap.Config.RGB_565
+            inPreferredConfig = safeConfig
         }
         val decoded = BitmapFactory.decodeByteArray(imageBytes, 0, imageBytes.size, decodeOpts) ?: return null
         if (decoded.width == targetWidthPx) return decoded

@@ -505,13 +505,18 @@ class MainActivity : ComponentActivity() {
                 LaunchedEffect(pendingWidgetAction, pendingWidgetNoteId, screens) {
                     val action = pendingWidgetAction ?: return@LaunchedEffect
                     val notesPageIndex = screens.indexOf(Screen.Notes).coerceAtLeast(0)
+                    val orgPageIndex = screens.indexOf(Screen.Organization).coerceAtLeast(0)
                     when (action) {
                         com.example.widget.CitraWidgetHelper.ACTION_NAVIGATE_TIMER -> {
-                            pagerState.scrollToPage(1)
+                            pagerState.scrollToPage(screens.indexOf(Screen.Timer).coerceAtLeast(0))
+                        }
+                        com.example.widget.CitraWidgetHelper.ACTION_NAVIGATE_TASKS -> {
+                            viewModel.setOrganizationSubTab(0)
+                            pagerState.scrollToPage(orgPageIndex)
                         }
                         com.example.widget.CitraWidgetHelper.ACTION_NAVIGATE_HABITS -> {
-                            viewModel.setOrganizationSubTab(0)
-                            pagerState.scrollToPage(2)
+                            viewModel.setOrganizationSubTab(1)
+                            pagerState.scrollToPage(orgPageIndex)
                         }
                         com.example.widget.CitraWidgetHelper.ACTION_NAVIGATE_NEW_NOTE -> {
                             pagerState.scrollToPage(notesPageIndex)

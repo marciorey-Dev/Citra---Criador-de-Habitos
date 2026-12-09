@@ -138,7 +138,7 @@ object ExternalDocumentUriHelper {
         remainingNotes: List<Note>
     ) {
         if (uriString.isNullOrBlank() || !uriString.startsWith("content://")) return
-        val stillReferenced = remainingNotes.any { !it.isDeleted && it.externalUri == uriString }
+        val stillReferenced = remainingNotes.any { !it.pendingPermanentDelete && it.externalUri == uriString }
         if (stillReferenced) return
         try {
             context.contentResolver.releasePersistableUriPermission(
@@ -508,7 +508,7 @@ object ExternalDocumentUriHelper {
     ) {
         if (!isInternalImportedFile(context, pathOrUri)) return
         val trimmed = pathOrUri!!.trim()
-        val stillReferenced = remainingNotes.any { !it.isDeleted && it.externalUri == trimmed }
+        val stillReferenced = remainingNotes.any { !it.pendingPermanentDelete && it.externalUri == trimmed }
         if (stillReferenced) return
         try {
             File(trimmed).delete()

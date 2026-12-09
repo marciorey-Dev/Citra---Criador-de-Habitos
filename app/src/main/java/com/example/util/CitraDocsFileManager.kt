@@ -327,6 +327,140 @@ object CitraDocsFileManager {
     }
 
     /**
+     * Deletes a batch of markdown notes from Documents/Citra Docs/ across all storage targets
+     * and MediaStore with a single directory & MediaStore scan pass (O(N) instead of O(N^2)).
+     */
+    fun deleteNotesMarkdownBatch(context: Context, titleAndUuids: List<Pair<String, String?>>): Int {
+        if (titleAndUuids.isEmpty()) return 0
+
+        fun normalizeStr(s: String): String =
+            java.text.Normalizer.normalize(s.lowercase().trim(), java.text.Normalizer.Form.NFD)
+                .replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
+
+        val targetFilenames = HashSet<String>(titleAndUuids.size * 5)
+        val targetUuidsLower = HashSet<String>(titleAndUuids.size)
+
+        for ((title, uuid) in titleAndUuids) {
+            val cleanUuid = uuid?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
+            if (cleanUuid != null) targetUuidsLower.add(cleanUuid)
+
+            val normTitle = normalizeStr(title)
+            val sanitized = sanitizeFilename(title)
+            val normSanitized = normalizeStr(sanitized)
+
+            targetFilenames.add("${sanitized}.md".lowercase())
+            targetFilenames.add("$title.md".lowercase())
+            targetFilenames.add("${title.trim()}.md".lowercase())
+            targetFilenames.add("$normTitle.md")
+            targetFilenames.add("$normSanitized.md")
+
+            if (title.isBlank() || title.equals("Sem título", ignoreCase = true) || title.equals("Nota sem título", ignoreCase = true)) {
+                targetFilenames.add("nota_sem_titulo.md")
+                targetFilenames.add("sem_titulo.md")
+            }
+        }
+
+        fun matchesBatch(file: File?, filename: String): Boolean {
+            val lowerName = filename.lowercase()
+            val normName = normalizeStr(filename)
+            if (targetFilenames.contains(lowerName) || targetFilenames.contains(normName)) {
+                return true
+            }
+            if (targetUuidsLower.isNotEmpty()) {
+                if (targetUuidsLower.any { lowerName.contains(it) }) return true
+                if (file != null) {
+                    try {
+                        if (file.exists() && file.canRead() && file.length() < 256 * 1024) {
+                            val header = file.bufferedReader().use { reader ->
+                                val sb = StringBuilder()
+                                var line = reader.readLine()
+                                var linesRead = 0
+                                while (line != null && linesRead < 40) {
+                                    sb.append(line).append("\n")
+                                    line = reader.readLine()
+                                    linesRead++
+                                }
+                                sb.toString()
+                            }.lowercase()
+                            if (targetUuidsLower.any { header.contains(it) }) {
+                                return true
+                            }
+                        }
+                    } catch (_: Exception) {}
+                }
+            }
+            return false
+        }
+
+        var deletedCount = 0
+        val deletedPaths = mutableListOf<String>()
+
+        // 1. Direct File Deletion across candidate directories (single pass)
+        for (folder in getAllDocsFolders(context)) {
+            if (!folder.exists() || !folder.isDirectory) continue
+            val allFiles = folder.listFiles { f -> f.isFile && f.name.endsWith(".md", ignoreCase = true) } ?: continue
+            for (f in allFiles) {
+                if (matchesBatch(f, f.name)) {
+                    val filePath = f.absolutePath
+                    if (try { f.delete() || !f.exists() } catch (_: Exception) { false }) {
+                        deletedCount++
+                        deletedPaths.add(filePath)
+                    }
+                }
+            }
+        }
+
+        // 2. Single MediaStore pass across Documents/Citra Docs
+        try {
+            val externalUri = android.provider.MediaStore.Files.getContentUri("external")
+            val projection = arrayOf(
+                android.provider.MediaStore.MediaColumns._ID,
+                android.provider.MediaStore.MediaColumns.DISPLAY_NAME,
+                android.provider.MediaStore.MediaColumns.DATA
+            )
+            context.contentResolver.query(externalUri, projection, null, null, null)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns._ID)
+                val nameCol = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(android.provider.MediaStore.MediaColumns.DATA)
+
+                while (cursor.moveToNext()) {
+                    val id = if (idCol >= 0) cursor.getLong(idCol) else -1L
+                    val name = if (nameCol >= 0) cursor.getString(nameCol) else null
+                    val data = if (dataCol >= 0) cursor.getString(dataCol) else null
+
+                    if (name == null || !name.endsWith(".md", ignoreCase = true)) continue
+                    val isInCitraDocs = (data != null && data.contains("Citra Docs", ignoreCase = true))
+                    if (isInCitraDocs || targetFilenames.contains(name.lowercase()) || targetUuidsLower.any { name.contains(it, ignoreCase = true) }) {
+                        val file = if (data != null) File(data) else null
+                        if (matchesBatch(file, name) && id != -1L) {
+                            try {
+                                val deleteUri = android.content.ContentUris.withAppendedId(externalUri, id)
+                                if (context.contentResolver.delete(deleteUri, null, null) > 0) {
+                                    deletedCount++
+                                }
+                                if (file != null && file.exists()) {
+                                    file.delete()
+                                    deletedPaths.add(file.absolutePath)
+                                }
+                            } catch (_: Exception) {}
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Batch MediaStore deletion error (non-fatal)", e)
+        }
+
+        if (deletedPaths.isNotEmpty()) {
+            try {
+                MediaScannerConnection.scanFile(context, deletedPaths.distinct().toTypedArray(), null, null)
+            } catch (_: Exception) {}
+        }
+
+        return deletedCount
+    }
+
+    /**
      * Deletes all files inside Documents/Citra Docs/ across all candidate storage targets and MediaStore.
      */
     fun deleteAllDocsFiles(context: Context): Int {

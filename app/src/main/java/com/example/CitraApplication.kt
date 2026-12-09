@@ -41,6 +41,7 @@ class CitraApplication : Application(), ImageLoaderFactory {
             try {
                 com.example.notifications.NotificationHelper.initNotificationChannels(this@CitraApplication)
                 com.example.notifications.AlarmWatchdogWorker.schedulePeriodicWatchdog(this@CitraApplication)
+                com.example.data.backup.EmptyTrashWorker.enqueueIfPending(this@CitraApplication)
             } catch (_: Exception) {}
         }
     }
@@ -81,6 +82,13 @@ class CitraApplication : Application(), ImageLoaderFactory {
         }
 
         return builder.build()
+    }
+
+    override fun onConfigurationChanged(newConfig: android.content.res.Configuration) {
+        super.onConfigurationChanged(newConfig)
+        try {
+            com.example.widget.CitraWidgetHelper.updateAllWidgets(this)
+        } catch (_: Throwable) {}
     }
 
     override fun onTrimMemory(level: Int) {

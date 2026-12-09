@@ -34,12 +34,30 @@ data class Task(
     val loopAlarm: Boolean = false,
     val isDisruptive: Boolean = false,
     val isWontDo: Boolean = false,
+    val wontDoAt: Long? = null,
     val syncToCalendar: Boolean = true,
     val calendarEventId: Long? = null,
     val lastCalendarSyncAt: Long? = null,
     val sourceExternalEventKey: String? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+val Task.isStruckOut: Boolean
+    get() = isCompleted || isWontDo
+
+fun Task.struckOutAt(): Long? = when {
+    isCompleted -> completedAt
+    isWontDo -> wontDoAt
+    else -> null
+}
+
+fun compareStruckOutTasksDesc(a: Task, b: Task): Int {
+    val timeA = a.struckOutAt() ?: 0L
+    val timeB = b.struckOutAt() ?: 0L
+    if (timeA != timeB) return timeB.compareTo(timeA)
+    if (a.createdAt != b.createdAt) return b.createdAt.compareTo(a.createdAt)
+    return b.id.compareTo(a.id)
+}
 
 private val taskIsoDateTimeFormat = object : ThreadLocal<java.text.SimpleDateFormat>() {
     override fun initialValue(): java.text.SimpleDateFormat =

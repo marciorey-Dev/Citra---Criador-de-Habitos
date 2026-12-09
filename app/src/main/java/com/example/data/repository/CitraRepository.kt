@@ -73,7 +73,12 @@ class CitraRepository(
     suspend fun toggleTaskCompleted(task: Task): Boolean {
         val updated = !task.isCompleted
         val completedAt = if (updated) System.currentTimeMillis() else null
-        val candidate = task.copy(isCompleted = updated, completedAt = completedAt)
+        val candidate = task.copy(
+            isCompleted = updated,
+            completedAt = completedAt,
+            isWontDo = if (updated) false else task.isWontDo,
+            wontDoAt = if (updated) null else task.wontDoAt
+        )
         val synced = com.example.calendar.CalendarContractSyncEngine.upsertTaskEvent(context, candidate, preferencesManager)
         taskDao.updateTask(synced)
         if (updated) {
@@ -560,12 +565,32 @@ class CitraRepository(
 
     suspend fun permanentlyDeleteNote(note: Note) {
         com.example.util.CitraPersistenceQueue.cancelPendingMarkdownSave(note.uuid, note.title)
+        noteVersionDao.deleteVersionsForNote(note.id)
         noteDao.permanentlyDelete(note.id)
+    }
+
+    suspend fun markTrashPendingPermanentDelete(): Int {
+        return noteDao.markTrashPendingPermanentDelete()
+    }
+
+    suspend fun markNotesPendingPermanentDelete(notes: List<Note>): Int {
+        if (notes.isEmpty()) return 0
+        notes.forEach { note ->
+            com.example.util.CitraPersistenceQueue.cancelPendingMarkdownSave(note.uuid, note.title)
+        }
+        var marked = 0
+        notes.map { it.id }.chunked(100).forEach { chunk ->
+            marked += noteDao.markNotesPendingPermanentDelete(chunk)
+        }
+        return marked
     }
 
     suspend fun cleanOldTrash() {
         val cutoff = System.currentTimeMillis() - 30L * 24 * 60 * 60 * 1000
-        noteDao.cleanOldTrash(cutoff)
+        val marked = noteDao.markExpiredTrashPendingPermanentDelete(cutoff)
+        if (marked > 0) {
+            com.example.data.backup.EmptyTrashWorker.enqueue(context)
+        }
     }
 
     suspend fun deleteNote(note: Note) = moveToTrash(note)
