@@ -177,7 +177,7 @@ object SmoothMarkdownConverter {
                     continue
                 }
 
-                // Math block ($$ ... $$, \[ ... \], or standalone LaTeX command line)
+                // Math block ($$ ... $$, \[ ... \], \begin{...}...\end{...}, or standalone LaTeX command line)
                 trimmed.startsWith("$$") -> {
                     val mathLines = mutableListOf<String>()
                     if (trimmed.endsWith("$$") && trimmed.length > 2) {
@@ -192,11 +192,12 @@ object SmoothMarkdownConverter {
                             i++
                         }
                         if (i < lines.size) {
-                            mathLines.add(lines[i].trim().removeSuffix("$$").trim())
+                            val lastPart = lines[i].trim().removeSuffix("$$").trim()
+                            if (lastPart.isNotEmpty()) mathLines.add(lastPart)
                             i++
                         }
                     }
-                    blocks.add(MathBlock(formula = mathLines.joinToString(" ").trim()))
+                    blocks.add(MathBlock(formula = mathLines.joinToString("\n").trim()))
                     continue
                 }
 
@@ -214,11 +215,33 @@ object SmoothMarkdownConverter {
                             i++
                         }
                         if (i < lines.size) {
-                            mathLines.add(lines[i].trim().removeSuffix("\\]").trim())
+                            val lastPart = lines[i].trim().removeSuffix("\\]").trim()
+                            if (lastPart.isNotEmpty()) mathLines.add(lastPart)
                             i++
                         }
                     }
-                    blocks.add(MathBlock(formula = mathLines.joinToString(" ").trim()))
+                    blocks.add(MathBlock(formula = mathLines.joinToString("\n").trim()))
+                    continue
+                }
+
+                com.example.util.LatexFormulaRenderer.isBeginEnvironmentLine(trimmed) -> {
+                    val envName = com.example.util.LatexFormulaRenderer.extractEnvironmentName(trimmed)
+                    val envLines = mutableListOf(line)
+                    if (!com.example.util.LatexFormulaRenderer.isEndEnvironmentLine(trimmed, envName)) {
+                        var envDepth = Regex("\\\\begin\\s*\\{").findAll(trimmed).count() -
+                            Regex("\\\\end\\s*\\{").findAll(trimmed).count()
+                        i++
+                        while (i < lines.size && envDepth > 0) {
+                            val nextLine = lines[i]
+                            envLines.add(nextLine)
+                            envDepth += Regex("\\\\begin\\s*\\{").findAll(nextLine).count()
+                            envDepth -= Regex("\\\\end\\s*\\{").findAll(nextLine).count()
+                            i++
+                        }
+                    } else {
+                        i++
+                    }
+                    blocks.add(MathBlock(formula = envLines.joinToString("\n").trim()))
                     continue
                 }
 

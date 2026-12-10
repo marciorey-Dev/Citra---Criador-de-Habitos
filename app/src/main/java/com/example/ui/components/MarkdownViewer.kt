@@ -64,24 +64,77 @@ fun MarkdownViewer(
                 continue
             }
 
-            // 2. Math Blocks ($$ ... $$)
+            // 2. Math Blocks ($$ ... $$, \[ ... \], \begin{...} ... \end{...}, or bare LaTeX)
             if (trimmed.startsWith("$$")) {
                 val mathLines = mutableListOf<String>()
                 if (trimmed.endsWith("$$") && trimmed.length > 2) {
                     mathLines.add(trimmed.removePrefix("$$").removeSuffix("$$").trim())
                     i++
                 } else {
+                    val firstPart = trimmed.removePrefix("$$").trim()
+                    if (firstPart.isNotEmpty()) mathLines.add(firstPart)
                     i++
                     while (i < lines.size && !lines[i].trim().endsWith("$$")) {
                         mathLines.add(lines[i])
                         i++
                     }
                     if (i < lines.size) {
-                        mathLines.add(lines[i].trim().removeSuffix("$$").trim())
+                        val lastPart = lines[i].trim().removeSuffix("$$").trim()
+                        if (lastPart.isNotEmpty()) mathLines.add(lastPart)
                         i++
                     }
                 }
-                MathFormulaView(formula = mathLines.joinToString(" ").trim())
+                MathFormulaView(formula = mathLines.joinToString("\n").trim())
+                continue
+            }
+
+            if (trimmed.startsWith("\\[")) {
+                val mathLines = mutableListOf<String>()
+                if (trimmed.endsWith("\\]") && trimmed.length > 4) {
+                    mathLines.add(trimmed.removePrefix("\\[").removeSuffix("\\]").trim())
+                    i++
+                } else {
+                    val firstPart = trimmed.removePrefix("\\[").trim()
+                    if (firstPart.isNotEmpty()) mathLines.add(firstPart)
+                    i++
+                    while (i < lines.size && !lines[i].trim().endsWith("\\]")) {
+                        mathLines.add(lines[i])
+                        i++
+                    }
+                    if (i < lines.size) {
+                        val lastPart = lines[i].trim().removeSuffix("\\]").trim()
+                        if (lastPart.isNotEmpty()) mathLines.add(lastPart)
+                        i++
+                    }
+                }
+                MathFormulaView(formula = mathLines.joinToString("\n").trim())
+                continue
+            }
+
+            if (com.example.util.LatexFormulaRenderer.isBeginEnvironmentLine(trimmed)) {
+                val envName = com.example.util.LatexFormulaRenderer.extractEnvironmentName(trimmed)
+                val envLines = mutableListOf(line)
+                if (!com.example.util.LatexFormulaRenderer.isEndEnvironmentLine(trimmed, envName)) {
+                    var envDepth = Regex("\\\\begin\\s*\\{").findAll(trimmed).count() -
+                        Regex("\\\\end\\s*\\{").findAll(trimmed).count()
+                    i++
+                    while (i < lines.size && envDepth > 0) {
+                        val nextLine = lines[i]
+                        envLines.add(nextLine)
+                        envDepth += Regex("\\\\begin\\s*\\{").findAll(nextLine).count()
+                        envDepth -= Regex("\\\\end\\s*\\{").findAll(nextLine).count()
+                        i++
+                    }
+                } else {
+                    i++
+                }
+                MathFormulaView(formula = envLines.joinToString("\n").trim())
+                continue
+            }
+
+            if (com.example.util.LatexFormulaRenderer.isLatexLine(trimmed)) {
+                MathFormulaView(formula = com.example.util.LatexFormulaRenderer.unwrapDelimiters(trimmed))
+                i++
                 continue
             }
 

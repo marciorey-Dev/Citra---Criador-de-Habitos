@@ -10,6 +10,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -112,6 +113,18 @@ object LatexFormulaRenderer {
         ) : MathNode()
         data class Accent(val kind: String, val body: MathNode) : MathNode()
         data class Chem(val rendered: String) : MathNode()
+        data class Table(
+            val envName: String,
+            val colAligns: List<Char>,
+            val leftDelim: String = "",
+            val rightDelim: String = "",
+            val rows: List<TableRow>
+        ) : MathNode()
+    }
+
+    private sealed class TableRow {
+        data class Cells(val cells: List<MathNode>) : TableRow()
+        data object HLine : TableRow()
     }
 
     /**
@@ -432,6 +445,10 @@ object LatexFormulaRenderer {
             val cmd = src.substring(start, pos)
 
             return when (cmd) {
+                "begin" -> {
+                    val envName = readRawBraceContent().trim()
+                    parseEnvironment(envName)
+                }
                 "frac", "dfrac", "tfrac", "cfrac" -> {
                     val num = parseBraceGroupOrAtom()
                     val den = parseBraceGroupOrAtom()
@@ -503,6 +520,204 @@ object LatexFormulaRenderer {
                 }
             }
         }
+
+        private fun parseEnvironment(envName: String): MathNode {
+            val colSpec = if (envName == "array") {
+                readRawBraceContent()
+            } else {
+                ""
+            }
+            val parsedAligns = colSpec.filter { it == 'l' || it == 'c' || it == 'r' }.toList()
+            val body = readUntilEndEnvironment(envName)
+            val rows = parseTableRows(body)
+
+            val (leftDelim, rightDelim) = when (envName) {
+                "pmatrix" -> "(" to ")"
+                "bmatrix" -> "[" to "]"
+                "Bmatrix" -> "{" to "}"
+                "vmatrix" -> "|" to "|"
+                "Vmatrix" -> "‖" to "‖"
+                "cases" -> "{" to ""
+                else -> "" to ""
+            }
+
+            val maxCols = rows.filterIsInstance<TableRow.Cells>().maxOfOrNull { it.cells.size }?.coerceAtLeast(1) ?: 1
+            val resolvedAligns = when {
+                parsedAligns.isNotEmpty() -> List(maxCols) { idx ->
+                    parsedAligns.getOrElse(idx) { parsedAligns.last() }
+                }
+                envName == "cases" -> List(maxCols) { 'l' }
+                envName == "aligned" || envName == "align" || envName == "align*" ->
+                    List(maxCols) { idx -> if (idx % 2 == 0) 'r' else 'l' }
+                else -> List(maxCols) { 'c' }
+            }
+
+            return MathNode.Table(
+                envName = envName,
+                colAligns = resolvedAligns,
+                leftDelim = leftDelim,
+                rightDelim = rightDelim,
+                rows = rows
+            )
+        }
+
+        private fun readUntilEndEnvironment(envName: String): String {
+            val sb = StringBuilder()
+            var depth = 1
+            while (pos < src.length && depth > 0) {
+                if (src[pos] == '\\') {
+                    if (src.startsWith("\\begin", pos)) {
+                        val after = pos + 6
+                        val envAfter = readBracePreviewAt(after)
+                        if (envAfter != null) {
+                            depth++
+                        }
+                    } else if (src.startsWith("\\end", pos)) {
+                        val after = pos + 4
+                        val envAfter = readBracePreviewAt(after)
+                        if (envAfter != null) {
+                            depth--
+                            if (depth == 0) {
+                                pos = envAfter.second
+                                break
+                            }
+                        }
+                    }
+                    sb.append(src[pos++])
+                    if (pos < src.length) sb.append(src[pos++])
+                } else {
+                    sb.append(src[pos++])
+                }
+            }
+            return sb.toString()
+        }
+
+        private fun readBracePreviewAt(startIdx: Int): Pair<String, Int>? {
+            var k = startIdx
+            while (k < src.length && src[k].isWhitespace()) k++
+            if (k >= src.length || src[k] != '{') return null
+            k++
+            val nameStart = k
+            while (k < src.length && src[k] != '}') k++
+            if (k >= src.length) return null
+            return src.substring(nameStart, k).trim() to (k + 1)
+        }
+
+        private fun parseTableRows(body: String): List<TableRow> {
+            val rows = mutableListOf<TableRow>()
+            var currentCells = mutableListOf<String>()
+            val cellBuf = StringBuilder()
+            var braceDepth = 0
+            var envDepth = 0
+            var i = 0
+            val len = body.length
+
+            fun flushCell() {
+                currentCells.add(cellBuf.toString().trim())
+                cellBuf.clear()
+            }
+
+            fun flushRowIfNonEmpty() {
+                val hasCurrentText = cellBuf.isNotEmpty() && cellBuf.toString().isNotBlank()
+                if (hasCurrentText || currentCells.isNotEmpty()) {
+                    flushCell()
+                    if (currentCells.any { it.isNotEmpty() } || currentCells.size > 1) {
+                        rows.add(TableRow.Cells(currentCells.map { cellText ->
+                            if (cellText.isEmpty()) MathNode.Space("") else Parser(cellText).parseAll()
+                        }))
+                    }
+                    currentCells = mutableListOf()
+                } else {
+                    cellBuf.clear()
+                }
+            }
+
+            while (i < len) {
+                val ch = body[i]
+                if (ch == '\\') {
+                    // Top-level row break: \\
+                    if (braceDepth == 0 && envDepth == 0 && body.startsWith("\\\\", i)) {
+                        flushRowIfNonEmpty()
+                        i += 2
+                        // Optional spacing argument like \\[4pt]
+                        var k = i
+                        while (k < len && body[k].isWhitespace()) k++
+                        if (k < len && body[k] == '[') {
+                            val closeBracket = body.indexOf(']', k + 1)
+                            if (closeBracket != -1 && closeBracket - k <= 24) {
+                                i = closeBracket + 1
+                            }
+                        }
+                        continue
+                    }
+
+                    // Nested \begin{...} / \end{...} tracking
+                    if (body.startsWith("\\begin", i)) {
+                        val after = i + 6
+                        var k = after
+                        while (k < len && body[k].isWhitespace()) k++
+                        if (k < len && body[k] == '{') envDepth++
+                    } else if (body.startsWith("\\end", i)) {
+                        val after = i + 4
+                        var k = after
+                        while (k < len && body[k].isWhitespace()) k++
+                        if (k < len && body[k] == '{' && envDepth > 0) envDepth--
+                    }
+
+                    // Top-level horizontal rule commands (\hline, \cline{...}, \toprule, \midrule, \bottomrule)
+                    if (braceDepth == 0 && envDepth == 0) {
+                        val hlineCmd = listOf("\\hline", "\\toprule", "\\midrule", "\\bottomrule", "\\cline").firstOrNull { cmd ->
+                            body.startsWith(cmd, i) && body.getOrNull(i + cmd.length)?.isLetter() != true
+                        }
+                        if (hlineCmd != null) {
+                            flushRowIfNonEmpty()
+                            rows.add(TableRow.HLine)
+                            i += hlineCmd.length
+                            if (hlineCmd == "\\cline") {
+                                while (i < len && body[i].isWhitespace()) i++
+                                if (i < len && body[i] == '{') {
+                                    val closeBrace = body.indexOf('}', i + 1)
+                                    if (closeBrace != -1) i = closeBrace + 1
+                                }
+                            }
+                            continue
+                        }
+                    }
+
+                    cellBuf.append(ch)
+                    if (i + 1 < len) {
+                        cellBuf.append(body[i + 1])
+                        i += 2
+                    } else {
+                        i++
+                    }
+                    continue
+                }
+
+                when (ch) {
+                    '{' -> {
+                        braceDepth++
+                        cellBuf.append(ch)
+                    }
+                    '}' -> {
+                        if (braceDepth > 0) braceDepth--
+                        cellBuf.append(ch)
+                    }
+                    '&' -> {
+                        if (braceDepth == 0 && envDepth == 0) {
+                            flushCell()
+                        } else {
+                            cellBuf.append(ch)
+                        }
+                    }
+                    else -> cellBuf.append(ch)
+                }
+                i++
+            }
+
+            flushRowIfNonEmpty()
+            return rows
+        }
     }
 
     private fun isSeqSignBinary(items: List<MathNode>, idx: Int): Boolean {
@@ -517,7 +732,24 @@ object LatexFormulaRenderer {
         return t !in setOf("(", "[", "{", "=", "≈", "≠", "≤", "≥", "<", ">", ",", "+", "-", "±", "∓", "→", "⇒")
     }
 
-    private val BARE_LATEX_COMMAND_REGEX = Regex("\\\\(?:mathbf|mathrm|mathit|textbf|textit|frac|dfrac|tfrac|cfrac|sqrt|ce|sum|int|iint|oint|prod|lim|approx|leq|geq|neq|pm|times|cdot|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|phi|omega|Omega|Delta|Sigma)\\b")
+    private val BARE_LATEX_COMMAND_REGEX = Regex("\\\\(?:begin|end|hline|cline|mathbf|mathrm|mathit|textbf|textit|frac|dfrac|tfrac|cfrac|sqrt|ce|sum|int|iint|oint|prod|lim|approx|leq|geq|neq|pm|times|cdot|alpha|beta|gamma|delta|theta|lambda|mu|pi|sigma|phi|omega|Omega|Delta|Sigma)\\b")
+    private val BEGIN_ENV_REGEX = Regex("^\\\\begin\\s*\\{([^}\\s]+)\\}")
+
+    fun extractEnvironmentName(line: String): String? {
+        val m = BEGIN_ENV_REGEX.find(line.trim()) ?: return null
+        return m.groupValues[1].trim()
+    }
+
+    fun isBeginEnvironmentLine(line: String): Boolean = extractEnvironmentName(line) != null
+
+    fun isEndEnvironmentLine(line: String, envName: String? = null): Boolean {
+        val t = line.trim()
+        return if (envName.isNullOrBlank()) {
+            t.startsWith("\\end{")
+        } else {
+            Regex("\\\\end\\s*\\{\\s*${Regex.escape(envName)}\\s*\\}").containsMatchIn(t)
+        }
+    }
 
     fun unwrapDelimiters(raw: String): String {
         val t = raw.trim()
@@ -536,6 +768,7 @@ object LatexFormulaRenderer {
         if ((t.startsWith("$$") && t.endsWith("$$") && t.length > 4) ||
             (t.startsWith("\\[") && t.endsWith("\\]") && t.length > 4)
         ) return true
+        if (isBeginEnvironmentLine(t)) return true
         if (t.startsWith("```") || t.startsWith("#") || t.startsWith("|") || t.startsWith(">") || t.startsWith("- ") || t.startsWith("* ")) {
             return false
         }
@@ -543,7 +776,7 @@ object LatexFormulaRenderer {
         if (cmdCount == 0) return false
         val hasStructuredLatex = t.contains("\\mathbf{") || t.contains("\\frac{") || t.contains("\\dfrac{") ||
             t.contains("\\tfrac{") || t.contains("\\sqrt{") || t.contains("\\ce{") ||
-            t.contains("\\mathrm{") || t.contains("\\mathit{")
+            t.contains("\\mathrm{") || t.contains("\\mathit{") || t.contains("\\begin{")
         if (hasStructuredLatex && !t.contains("](")) {
             val outsideBraceLen = t.replace(Regex("\\\\[a-zA-Z]+\\{[^}]*\\}"), "").trim().length
             if (outsideBraceLen <= 36 || cmdCount >= 2) return true
@@ -711,6 +944,19 @@ object LatexFormulaRenderer {
                 } ?: ""
                 "$baseStr$subStr$supStr"
             }
+            is MathNode.Table -> {
+                val bodyStr = node.rows.joinToString("\n") { row ->
+                    when (row) {
+                        is TableRow.HLine -> "──────"
+                        is TableRow.Cells -> row.cells.joinToString("  ") { cell -> renderPlain(cell).trim() }
+                    }
+                }
+                if (node.leftDelim.isNotEmpty() || node.rightDelim.isNotEmpty()) {
+                    "${node.leftDelim}$bodyStr${node.rightDelim}"
+                } else {
+                    bodyStr
+                }
+            }
         }
         return raw
     }
@@ -859,6 +1105,22 @@ object LatexFormulaRenderer {
                     }
                 }
             }
+            is MathNode.Table -> {
+                if (node.leftDelim.isNotEmpty()) builder.append(node.leftDelim)
+                node.rows.forEachIndexed { rIdx, row ->
+                    if (rIdx > 0) builder.append("\n")
+                    when (row) {
+                        is TableRow.HLine -> builder.append("──────")
+                        is TableRow.Cells -> {
+                            row.cells.forEachIndexed { cIdx, cell ->
+                                if (cIdx > 0) builder.append("   ")
+                                appendAnnotatedNode(builder, cell, baseFontSize, isScript, inheritedBold, inheritedUpright)
+                            }
+                        }
+                    }
+                }
+                if (node.rightDelim.isNotEmpty()) builder.append(node.rightDelim)
+            }
         }
     }
 
@@ -958,7 +1220,8 @@ object LatexFormulaRenderer {
                     fontWeight = weight,
                     fontSize = fontSize,
                     color = textColor,
-                    maxLines = 1
+                    maxLines = 1,
+                    style = androidx.compose.ui.text.TextStyle(fontFeatureSettings = "tnum")
                 )
             }
             is MathNode.Space -> {
@@ -1130,6 +1393,176 @@ object LatexFormulaRenderer {
                         }
                     }
                 }
+            }
+            is MathNode.Table -> {
+                RenderMathTableCompose(
+                    table = node,
+                    textColor = textColor,
+                    fontSize = fontSize,
+                    inheritedBold = inheritedBold,
+                    inheritedUpright = inheritedUpright
+                )
+            }
+        }
+    }
+
+    @Composable
+    private fun RenderMathTableCompose(
+        table: MathNode.Table,
+        textColor: Color,
+        fontSize: TextUnit,
+        inheritedBold: Boolean,
+        inheritedUpright: Boolean?
+    ) {
+        val colCount = table.colAligns.size.coerceAtLeast(1)
+        val dataRowCount = table.rows.count { it is TableRow.Cells }.coerceAtLeast(1)
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(vertical = 2.dp)
+        ) {
+            if (table.leftDelim.isNotEmpty()) {
+                val delimSize = (fontSize.value * (1f + 0.35f * (dataRowCount - 1).coerceAtMost(4))).sp
+                Text(
+                    text = table.leftDelim,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Light,
+                    fontSize = delimSize,
+                    color = textColor,
+                    modifier = Modifier.padding(end = 4.dp)
+                )
+            }
+
+            Layout(
+                content = {
+                    table.rows.forEach { row ->
+                        when (row) {
+                            is TableRow.HLine -> {
+                                Box(
+                                    modifier = Modifier
+                                        .height(1.4.dp)
+                                        .background(textColor.copy(alpha = 0.85f))
+                                )
+                            }
+                            is TableRow.Cells -> {
+                                for (c in 0 until colCount) {
+                                    val cellNode = row.cells.getOrNull(c) ?: MathNode.Space("")
+                                    Box {
+                                        RenderMathNodeCompose(
+                                            node = cellNode,
+                                            textColor = textColor,
+                                            fontSize = fontSize,
+                                            inheritedBold = inheritedBold,
+                                            inheritedUpright = inheritedUpright
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            ) { measurables, constraints ->
+                val colGapPx = if (colCount > 1) 14.dp.roundToPx() else 0
+                val rowGapPx = 4.dp.roundToPx()
+                val hLinePadPx = 3.dp.roundToPx()
+
+                val colWidths = IntArray(colCount)
+                val rowPlaceables = ArrayList<Any>(table.rows.size)
+                var mIdx = 0
+
+                // 1st pass: measure all cell items unbounded to find natural column widths
+                table.rows.forEach { row ->
+                    when (row) {
+                        is TableRow.HLine -> {
+                            rowPlaceables.add(measurables[mIdx++])
+                        }
+                        is TableRow.Cells -> {
+                            val cells = Array(colCount) { c ->
+                                val placeable = measurables[mIdx++].measure(constraints.copy(minWidth = 0, minHeight = 0))
+                                if (placeable.width > colWidths[c]) {
+                                    colWidths[c] = placeable.width
+                                }
+                                placeable
+                            }
+                            rowPlaceables.add(cells)
+                        }
+                    }
+                }
+
+                val contentWidth = (colWidths.sum() + colGapPx * (colCount - 1).coerceAtLeast(0)).coerceAtLeast(24.dp.roundToPx())
+
+                // 2nd pass: measure HLine rows across the full table width and calculate total height
+                val measuredRows = ArrayList<Any>(table.rows.size)
+                val rowHeights = IntArray(table.rows.size)
+                var totalHeight = 0
+
+                rowPlaceables.forEachIndexed { rIdx, entry ->
+                    when (entry) {
+                        is androidx.compose.ui.layout.Measurable -> {
+                            val lineP = entry.measure(
+                                androidx.compose.ui.unit.Constraints.fixedWidth(contentWidth)
+                            )
+                            measuredRows.add(lineP)
+                            rowHeights[rIdx] = lineP.height + hLinePadPx * 2
+                        }
+                        is Array<*> -> {
+                            @Suppress("UNCHECKED_CAST")
+                            val cells = entry as Array<androidx.compose.ui.layout.Placeable>
+                            val maxH = cells.maxOfOrNull { it.height } ?: 0
+                            measuredRows.add(cells)
+                            rowHeights[rIdx] = maxH
+                        }
+                    }
+                    totalHeight += rowHeights[rIdx]
+                    if (rIdx > 0) totalHeight += rowGapPx
+                }
+
+                val colStartX = IntArray(colCount)
+                var accX = 0
+                for (c in 0 until colCount) {
+                    colStartX[c] = accX
+                    accX += colWidths[c] + colGapPx
+                }
+
+                layout(contentWidth, totalHeight.coerceAtLeast(1)) {
+                    var y = 0
+                    measuredRows.forEachIndexed { rIdx, entry ->
+                        val rh = rowHeights[rIdx]
+                        when (entry) {
+                            is androidx.compose.ui.layout.Placeable -> {
+                                entry.placeRelative(0, y + hLinePadPx)
+                            }
+                            is Array<*> -> {
+                                @Suppress("UNCHECKED_CAST")
+                                val cells = entry as Array<androidx.compose.ui.layout.Placeable>
+                                for (c in 0 until colCount) {
+                                    val cellP = cells[c]
+                                    val align = table.colAligns.getOrElse(c) { 'c' }
+                                    val xOffset = when (align) {
+                                        'r' -> colWidths[c] - cellP.width
+                                        'l' -> 0
+                                        else -> (colWidths[c] - cellP.width) / 2
+                                    }
+                                    val yOffset = (rh - cellP.height) / 2
+                                    cellP.placeRelative(colStartX[c] + xOffset, y + yOffset)
+                                }
+                            }
+                        }
+                        y += rh + rowGapPx
+                    }
+                }
+            }
+
+            if (table.rightDelim.isNotEmpty()) {
+                val delimSize = (fontSize.value * (1f + 0.35f * (dataRowCount - 1).coerceAtMost(4))).sp
+                Text(
+                    text = table.rightDelim,
+                    fontFamily = FontFamily.Serif,
+                    fontWeight = FontWeight.Light,
+                    fontSize = delimSize,
+                    color = textColor,
+                    modifier = Modifier.padding(start = 4.dp)
+                )
             }
         }
     }

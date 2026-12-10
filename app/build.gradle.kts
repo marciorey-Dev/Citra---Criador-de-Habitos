@@ -67,6 +67,8 @@ android {
     unitTests {
       isIncludeAndroidResources = true
       all {
+        it.maxHeapSize = "1536m"
+        it.forkEvery = 7
         it.systemProperty("robolectric.usePreinstrumentedJars", "true")
         val localM2Repo = file("/home/appuser/.m2/repository")
         if (localM2Repo.exists()) {

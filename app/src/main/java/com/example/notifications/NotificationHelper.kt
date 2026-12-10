@@ -141,7 +141,7 @@ object NotificationHelper {
      * with the user's selected sound URI and AudioAttributes.USAGE_ALARM.
      * This bypasses the Android 8.0+ limitation where channel sound cannot be changed once created.
      */
-    const val CHANNEL_SILENT = "citra_silent_notifications"
+    const val CHANNEL_SILENT = "citra_silent_notifications_v2"
 
     fun getOrCreateSilentChannel(context: Context): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
@@ -153,7 +153,7 @@ object NotificationHelper {
             val channel = NotificationChannel(
                 CHANNEL_SILENT,
                 "Citra Notificações Silenciosas",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Notificações sem som que respeitam o modo silencioso/vibrador do aparelho"
                 setSound(null, null)
@@ -385,7 +385,7 @@ object NotificationHelper {
 
         if (soundUri != null) {
             notificationBuilder.setSound(soundUri)
-        } else {
+        } else if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
             notificationBuilder.setSilent(true)
         }
 

@@ -839,11 +839,24 @@ fun VisualBlockItem(
                             onValueChange = { input ->
                                 if (input.isEmpty() && block.formula.isEmpty()) {
                                     onBackspaceOnEmpty()
-                                } else if (input.contains("\n")) {
-                                    onUpdate(block.copy(formula = input.replace("\n", "")))
-                                    onEnterPressed()
                                 } else {
-                                    onUpdate(block.copy(formula = input))
+                                    val addedNewline = input.count { it == '\n' } > block.formula.count { it == '\n' }
+                                    val isMultiLinePaste = input.count { it == '\n' } > 1 || (input.length - block.formula.length) > 1
+                                    val hasUnclosedEnv = Regex("\\\\begin\\s*\\{").findAll(block.formula).count() >
+                                        Regex("\\\\end\\s*\\{").findAll(block.formula).count()
+                                    if (addedNewline && !isMultiLinePaste && !hasUnclosedEnv) {
+                                        if (!block.formula.contains("\n")) {
+                                            onUpdate(block.copy(formula = input.replace("\n", "")))
+                                            onEnterPressed()
+                                        } else if (input.endsWith("\n")) {
+                                            onUpdate(block.copy(formula = input.dropLast(1)))
+                                            onEnterPressed()
+                                        } else {
+                                            onUpdate(block.copy(formula = input))
+                                        }
+                                    } else {
+                                        onUpdate(block.copy(formula = input))
+                                    }
                                 }
                             },
                             placeholder = { Text("Ex: E = mc^2 ou \\frac{a}{b} ou \\ce{H2O}") },

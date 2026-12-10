@@ -209,7 +209,23 @@ object InlineMarkdownHelper {
                 }
             }
 
-            // 2b. Bare LaTeX inline run starting with structured commands like \mathbf{...}\mathbf{...}, \frac{...}{...}, \sqrt{...}, \ce{...}
+            // 2b. Bare LaTeX inline run starting with \begin{env}...\end{env} or structured commands like \mathbf{...}, \frac{...}{...}, \sqrt{...}, \ce{...}
+            if (rawText.startsWith("\\begin{", i)) {
+                val openEnd = rawText.indexOf('}', i + 7)
+                if (openEnd > i + 7) {
+                    val envName = rawText.substring(i + 7, openEnd).trim()
+                    val endTag = "\\end{$envName}"
+                    val lineBreak = rawText.indexOf('\n', openEnd + 1)
+                    val endIdx = rawText.indexOf(endTag, openEnd + 1)
+                    if (endIdx != -1 && (lineBreak == -1 || endIdx < lineBreak) && (endIdx + endTag.length - i) <= maxInlineScanChars) {
+                        val tokenEnd = endIdx + endTag.length
+                        atomics.add(AtomicToken(AtomicKind.MATH_INLINE, i, tokenEnd, rawText.substring(i, tokenEnd)))
+                        for (k in i until tokenEnd) protectedChars[k] = true
+                        i = tokenEnd
+                        continue
+                    }
+                }
+            }
             if (rawText[i] == '\\') {
                 val bareLatexPrefixes = listOf("\\mathbf", "\\mathrm", "\\mathit", "\\textbf", "\\textit", "\\frac", "\\dfrac", "\\tfrac", "\\sqrt", "\\ce")
                 val matchedCmd = bareLatexPrefixes.firstOrNull { cmd ->

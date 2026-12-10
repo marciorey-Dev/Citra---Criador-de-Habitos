@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import kotlin.math.PI
@@ -288,7 +289,9 @@ fun CitraPhysicsOverlay(
         }
 
         Canvas(
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .testTag("citra_physics_canvas")
         ) {
             // Read frameTick to trigger redraw at 60fps
             @Suppress("UNUSED_EXPRESSION")

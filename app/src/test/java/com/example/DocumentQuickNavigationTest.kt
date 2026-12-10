@@ -246,7 +246,7 @@ class DocumentQuickNavigationTest {
     }
 
     @Test
-    fun `quick nav rail reveals floating preview card when scroll progresses`() {
+    fun `quick nav rail starts collapsed with indicator and expands or collapses on click`() {
         val headings = listOf(
             DocumentHeadingItem("h1", "Abertura", level = 1, scrollFraction = 0.0f),
             DocumentHeadingItem("h2", "Meio do Texto", level = 2, scrollFraction = 0.5f),
@@ -260,20 +260,35 @@ class DocumentQuickNavigationTest {
                     headings = headings,
                     currentScrollFraction = scrollFraction,
                     activeHeadingId = resolveActiveHeadingId(headings, scrollFraction, isDragging = false),
-                    pageStatusLabel = "Pág. 1 / 3",
+                    pageStatusLabel = null,
                     onScrubToFraction = {},
                     onSelectHeading = {}
                 )
             }
         }
 
-        composeTestRule.onNodeWithTag("quick_nav_rail_track").assertIsDisplayed()
-        composeTestRule.onNodeWithTag("quick_nav_rail_thumb").assertIsDisplayed()
+        // Starts collapsed into compact indicator pill ("1/3"), full menu hidden
+        composeTestRule.onNodeWithTag("quick_nav_collapsed_icon").assertIsDisplayed()
+        composeTestRule.onNodeWithText("1/3").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_nav_title_preview_card").assertDoesNotExist()
 
-        // Scroll updates -> floating preview card reveals headings
+        // Scroll updates indicator text ("2/3") without auto-expanding the full menu
         scrollFraction = 0.50f
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithText("2/3").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_nav_title_preview_card").assertDoesNotExist()
+
+        // Clicking collapsed icon expands full menu with headings & collapse button
+        composeTestRule.onNodeWithTag("quick_nav_collapsed_icon").performClick()
         composeTestRule.waitForIdle()
         composeTestRule.onNodeWithTag("quick_nav_title_preview_card").assertIsDisplayed()
         composeTestRule.onNodeWithText("Meio do Texto").assertIsDisplayed()
+        composeTestRule.onNodeWithTag("quick_nav_collapse_btn").assertIsDisplayed()
+
+        // Clicking collapse button returns to collapsed indicator
+        composeTestRule.onNodeWithTag("quick_nav_collapse_btn").performClick()
+        composeTestRule.waitForIdle()
+        composeTestRule.onNodeWithTag("quick_nav_title_preview_card").assertDoesNotExist()
+        composeTestRule.onNodeWithTag("quick_nav_collapsed_icon").assertIsDisplayed()
     }
 }

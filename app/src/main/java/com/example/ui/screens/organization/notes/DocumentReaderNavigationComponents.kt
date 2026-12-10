@@ -19,9 +19,11 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -31,9 +33,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Toc
 import androidx.compose.material.icons.filled.AutoStories
 import androidx.compose.material.icons.filled.Check
@@ -56,7 +61,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -67,7 +74,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.delay
+import com.example.ui.theme.isAppDarkTheme
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -536,6 +543,12 @@ fun DocumentPagesAndHeadingsMenus(
                     }
                     else -> {
                         val menuListHeight = (headings.size * 62).coerceIn(68, 330).dp
+                        val isDarkMenu = isAppDarkTheme()
+                        val activeRowBg = highContrastActiveContainerColor(
+                            primary = MaterialTheme.colorScheme.primary,
+                            primaryContainer = MaterialTheme.colorScheme.primaryContainer,
+                            isDark = isDarkMenu
+                        )
                         LazyColumn(
                             state = titlesListState,
                             modifier = Modifier
@@ -555,7 +568,7 @@ fun DocumentPagesAndHeadingsMenus(
                                         }
                                         .background(
                                             if (isActive) {
-                                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+                                                activeRowBg
                                             } else {
                                                 MaterialTheme.colorScheme.surfaceContainerHigh
                                             }
@@ -575,7 +588,7 @@ fun DocumentPagesAndHeadingsMenus(
                                             .size(if (heading.level <= 1) 7.dp else 5.dp)
                                             .background(
                                                 color = if (isActive) {
-                                                    MaterialTheme.colorScheme.primary
+                                                    Color.White
                                                 } else {
                                                     MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                                 },
@@ -587,7 +600,7 @@ fun DocumentPagesAndHeadingsMenus(
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = if (isActive || heading.level == 1) FontWeight.Bold else FontWeight.Medium,
                                         color = if (isActive) {
-                                            MaterialTheme.colorScheme.primary
+                                            Color.White
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
                                         },
@@ -597,14 +610,18 @@ fun DocumentPagesAndHeadingsMenus(
                                     )
                                     Surface(
                                         shape = CircleShape,
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        color = if (isActive) {
+                                            Color.White.copy(alpha = 0.22f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        }
                                     ) {
                                         Text(
                                             text = "Pág. ${heading.pageIndex + 1}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             color = if (isActive) {
-                                                MaterialTheme.colorScheme.primary
+                                                Color.White
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
                                             },
@@ -619,6 +636,43 @@ fun DocumentPagesAndHeadingsMenus(
             }
         }
     }
+}
+
+private fun highContrastActiveContainerColor(
+    primary: Color,
+    primaryContainer: Color,
+    isDark: Boolean
+): Color {
+    val base = if (isDark) primaryContainer else primary
+    return if (base.luminance() > 0.34f) {
+        Color(
+            red = base.red * 0.62f,
+            green = base.green * 0.62f,
+            blue = base.blue * 0.62f,
+            alpha = 1f
+        )
+    } else {
+        base
+    }
+}
+
+internal fun formatCompactQuickNavIndicator(
+    pageStatusLabel: String?,
+    headings: List<DocumentHeadingItem>,
+    activeHeadingId: String?,
+    scrollFraction: Float
+): String {
+    val cleanPage = pageStatusLabel?.trim().orEmpty()
+    if (cleanPage.isNotBlank()) {
+        val nums = Regex("\\d+").findAll(cleanPage).map { it.value }.toList()
+        if (nums.size >= 2) return "${nums[0]}/${nums[1]}"
+        if (nums.size == 1) return "P.${nums[0]}"
+    }
+    if (headings.isNotEmpty()) {
+        val idx = headings.indexOfFirst { it.id == activeHeadingId }.let { if (it >= 0) it + 1 else 1 }
+        return "$idx/${headings.size}"
+    }
+    return "${(scrollFraction.coerceIn(0f, 1f) * 100).roundToInt()}%"
 }
 
 /**
@@ -642,32 +696,11 @@ fun DocumentQuickNavRail(
 
     var isDragging by remember { mutableStateOf(false) }
     var dragFraction by remember { mutableFloatStateOf(currentScrollFraction.coerceIn(0f, 1f)) }
-    var isRecentlyActive by remember { mutableStateOf(false) }
-    var lastObservedScroll by remember { mutableFloatStateOf(currentScrollFraction) }
-    var hasInitializedScroll by remember { mutableStateOf(false) }
+    var isExpanded by remember { mutableStateOf(false) }
     var previewCardHeightPx by remember { mutableIntStateOf(0) }
-
-    LaunchedEffect(currentScrollFraction, isDragging) {
-        if (!hasInitializedScroll) {
-            hasInitializedScroll = true
-            lastObservedScroll = currentScrollFraction
-            return@LaunchedEffect
-        }
-        if (!isDragging && abs(currentScrollFraction - lastObservedScroll) > 0.004f) {
-            lastObservedScroll = currentScrollFraction
-            isRecentlyActive = true
-        }
-    }
-
-    LaunchedEffect(isDragging, isRecentlyActive, lastObservedScroll) {
-        if (!isDragging && isRecentlyActive) {
-            delay(1650L)
-            isRecentlyActive = false
-        }
-    }
+    var collapsedBadgeHeightPx by remember { mutableIntStateOf(0) }
 
     val effectiveFraction = if (isDragging) dragFraction else currentScrollFraction.coerceIn(0f, 1f)
-    val showPreview = isDragging || isRecentlyActive
 
     val highlightedHeadingId = remember(headings, effectiveFraction, activeHeadingId, isDragging) {
         if (isDragging) {
@@ -677,8 +710,13 @@ fun DocumentQuickNavRail(
         }
     }
 
-    val previewHeadings = remember(headings, effectiveFraction) {
-        computeHeadingPreviewWindow(headings, effectiveFraction, maxItems = 8)
+    val compactIndicatorText = remember(pageStatusLabel, headings, highlightedHeadingId, effectiveFraction) {
+        formatCompactQuickNavIndicator(
+            pageStatusLabel = pageStatusLabel,
+            headings = headings,
+            activeHeadingId = highlightedHeadingId,
+            scrollFraction = effectiveFraction
+        )
     }
 
     val density = LocalDensity.current
@@ -689,30 +727,88 @@ fun DocumentQuickNavRail(
         label = "quick_nav_thumb_w"
     )
     val railIdleAlpha by animateFloatAsState(
-        targetValue = if (showPreview) 1f else 0.58f,
+        targetValue = if (isExpanded || isDragging) 1f else 0.65f,
         animationSpec = tween(220),
         label = "quick_nav_rail_alpha"
+    )
+    val isDarkTheme = isAppDarkTheme()
+    val activeItemBg = highContrastActiveContainerColor(
+        primary = MaterialTheme.colorScheme.primary,
+        primaryContainer = MaterialTheme.colorScheme.primaryContainer,
+        isDark = isDarkTheme
     )
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxHeight()
-            .widthIn(min = 28.dp, max = 276.dp)
+            .widthIn(min = 28.dp, max = 284.dp)
     ) {
         val totalHeightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
         val thumbHeightPx = with(density) { thumbHeightDp.toPx() }
         val usableTrackPx = (totalHeightPx - thumbHeightPx).coerceAtLeast(1f)
         val thumbTopPx = (effectiveFraction * usableTrackPx).coerceIn(0f, usableTrackPx)
 
-        // Floating title preview column moving alongside the thumb as the user descends
-        val showHeaderRow = !pageStatusLabel.isNullOrBlank() || previewHeadings.isEmpty()
+        // Collapsed compact indicator icon showing topic number, page number, or % without obstructing reading
         AnimatedVisibility(
-            visible = showPreview && (previewHeadings.isNotEmpty() || !pageStatusLabel.isNullOrBlank() || isDragging),
-            enter = fadeIn(tween(140)) + slideInHorizontally(tween(160)) { it / 4 },
-            exit = fadeOut(tween(240)) + slideOutHorizontally(tween(220)) { it / 4 },
+            visible = !isExpanded,
+            enter = fadeIn(tween(140)) + slideInHorizontally(tween(150)) { it / 3 },
+            exit = fadeOut(tween(120)) + slideOutHorizontally(tween(120)) { it / 3 },
             modifier = Modifier
                 .align(Alignment.TopEnd)
-                .padding(end = 34.dp)
+                .padding(end = 18.dp)
+                .offset {
+                    val anchorCenter = thumbTopPx + (thumbHeightPx / 2f)
+                    val badgeH = collapsedBadgeHeightPx.toFloat()
+                    val maxBadgeY = (totalHeightPx - badgeH).coerceAtLeast(0f)
+                    val targetY = (anchorCenter - (badgeH / 2f)).coerceIn(0f, maxBadgeY)
+                    IntOffset(0, targetY.roundToInt())
+                }
+        ) {
+            Surface(
+                onClick = { isExpanded = true },
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
+                tonalElevation = 4.dp,
+                shadowElevation = 4.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 44.dp, minHeight = 32.dp)
+                    .onSizeChanged { collapsedBadgeHeightPx = it.height }
+                    .testTag("quick_nav_collapsed_icon")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.Toc,
+                        contentDescription = "Abrir indicador de páginas e tópicos",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(13.dp)
+                    )
+                    Text(
+                        text = compactIndicatorText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.testTag("quick_nav_collapsed_label")
+                    )
+                }
+            }
+        }
+
+        // Expanded floating navigation menu with collapse button & white-text active chapter contrast
+        AnimatedVisibility(
+            visible = isExpanded,
+            enter = fadeIn(tween(150)) + slideInHorizontally(tween(170)) { it / 4 },
+            exit = fadeOut(tween(180)) + slideOutHorizontally(tween(170)) { it / 4 },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(end = 30.dp)
                 .offset {
                     val anchorCenter = thumbTopPx + (thumbHeightPx / 2f)
                     val cardH = previewCardHeightPx.toFloat()
@@ -723,110 +819,141 @@ fun DocumentQuickNavRail(
         ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.88f),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
                 tonalElevation = 6.dp,
-                shadowElevation = 6.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)),
+                shadowElevation = 8.dp,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)),
                 modifier = Modifier
-                    .widthIn(min = 148.dp, max = 230.dp)
+                    .widthIn(min = 176.dp, max = 248.dp)
                     .onSizeChanged { previewCardHeightPx = it.height }
                     .testTag("quick_nav_title_preview_card")
             ) {
                 Column(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    if (showHeaderRow) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 4.dp, vertical = 2.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = pageStatusLabel?.takeIf { it.isNotBlank() } ?: "Navegação",
+                                text = pageStatusLabel?.takeIf { it.isNotBlank() }
+                                    ?: if (headings.isNotEmpty()) "Tópicos (${headings.size})" else "Navegação",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${(effectiveFraction * 100).roundToInt()}%",
+                                text = "${(effectiveFraction * 100).roundToInt()}% concluído",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f)
+                                fontSize = 10.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                             )
                         }
-                        if (previewHeadings.isNotEmpty()) {
-                            HorizontalDivider(
-                                modifier = Modifier.padding(vertical = 2.dp),
-                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            )
+                        Surface(
+                            onClick = { isExpanded = false },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 34.dp, minHeight = 32.dp)
+                                .testTag("quick_nav_collapse_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Recolher",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = "Recolher indicador",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                            }
                         }
                     }
 
-                    previewHeadings.forEachIndexed { idx, heading ->
-                        val isActiveTitle = heading.id == highlightedHeadingId
-                        val itemAlpha by animateFloatAsState(
-                            targetValue = if (isActiveTitle) 1f else 0.36f,
-                            animationSpec = tween(140),
-                            label = "quick_nav_title_alpha_${heading.id}"
+                    if (headings.isNotEmpty()) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 2.dp),
+                            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
                         )
-                        val indentDp = ((heading.level - 1).coerceIn(0, 3) * 7).dp
-
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
-                                .then(
-                                    if (isActiveTitle) {
-                                        Modifier.background(
-                                            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                        )
-                                    } else {
-                                        Modifier
-                                    }
-                                )
-                                .clickable {
-                                    isRecentlyActive = true
-                                    onSelectHeading(heading)
-                                }
-                                .graphicsLayer { alpha = itemAlpha }
-                                .padding(
-                                    start = 6.dp + indentDp,
-                                    end = 6.dp,
-                                    top = 4.dp,
-                                    bottom = 4.dp
-                                )
-                                .testTag("quick_nav_preview_item_$idx")
+                                .heightIn(max = 260.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(if (isActiveTitle) 6.dp else 4.dp)
-                                    .background(
-                                        color = if (isActiveTitle) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        shape = CircleShape
+                            headings.forEachIndexed { idx, heading ->
+                                val isActiveTitle = heading.id == highlightedHeadingId
+                                val indentDp = ((heading.level - 1).coerceIn(0, 3) * 7).dp
+
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .then(
+                                            if (isActiveTitle) {
+                                                Modifier.background(activeItemBg)
+                                            } else {
+                                                Modifier
+                                            }
+                                        )
+                                        .clickable {
+                                            onSelectHeading(heading)
+                                        }
+                                        .padding(
+                                            start = 6.dp + indentDp,
+                                            end = 6.dp,
+                                            top = 5.dp,
+                                            bottom = 5.dp
+                                        )
+                                        .testTag("quick_nav_preview_item_$idx")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(if (isActiveTitle) 6.dp else 4.dp)
+                                            .background(
+                                                color = if (isActiveTitle) {
+                                                    Color.White
+                                                } else {
+                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                },
+                                                shape = CircleShape
+                                            )
                                     )
-                            )
-                            Text(
-                                text = heading.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                fontSize = if (isActiveTitle) 12.sp else 11.sp,
-                                fontWeight = if (isActiveTitle) FontWeight.Bold else FontWeight.Medium,
-                                color = if (isActiveTitle) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
+                                    Text(
+                                        text = heading.title,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = if (isActiveTitle) 12.sp else 11.sp,
+                                        fontWeight = if (isActiveTitle) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isActiveTitle) {
+                                            Color.White
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -845,7 +972,6 @@ fun DocumentQuickNavRail(
                         val down = awaitFirstDown(pass = PointerEventPass.Initial, requireUnconsumed = false)
                         down.consume()
                         isDragging = true
-                        isRecentlyActive = true
                         val initialFrac = (down.position.y / totalHeightPx).coerceIn(0f, 1f)
                         dragFraction = initialFrac
                         onScrubToFraction(initialFrac)

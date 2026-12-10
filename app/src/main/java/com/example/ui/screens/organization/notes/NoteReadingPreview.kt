@@ -125,8 +125,8 @@ object NotePreviewParser {
                 continue
             }
 
-            // Multi-line or single-line math block: $$...$$, \[...\], or bare LaTeX line
-            if (trimmed.startsWith("$$") || trimmed.startsWith("\\[") || LatexFormulaRenderer.isLatexLine(trimmed)) {
+            // Multi-line or single-line math block: $$...$$, \[...\], \begin{...}...\end{...}, or bare LaTeX line
+            if (trimmed.startsWith("$$") || trimmed.startsWith("\\[") || LatexFormulaRenderer.isBeginEnvironmentLine(trimmed) || LatexFormulaRenderer.isLatexLine(trimmed)) {
                 val mathContent = when {
                     trimmed.startsWith("$$") -> {
                         if (trimmed.endsWith("$$") && trimmed.length > 4) {
@@ -145,7 +145,7 @@ object NotePreviewParser {
                                 val lastPart = lines[i].trim().removeSuffix("$$").trim()
                                 if (lastPart.isNotEmpty()) buf.add(lastPart)
                             }
-                            buf.joinToString(" ")
+                            buf.joinToString("\n")
                         }
                     }
                     trimmed.startsWith("\\[") -> {
@@ -165,7 +165,27 @@ object NotePreviewParser {
                                 val lastPart = lines[i].trim().removeSuffix("\\]").trim()
                                 if (lastPart.isNotEmpty()) buf.add(lastPart)
                             }
-                            buf.joinToString(" ")
+                            buf.joinToString("\n")
+                        }
+                    }
+                    LatexFormulaRenderer.isBeginEnvironmentLine(trimmed) -> {
+                        val envName = LatexFormulaRenderer.extractEnvironmentName(trimmed)
+                        if (LatexFormulaRenderer.isEndEnvironmentLine(trimmed, envName)) {
+                            trimmed
+                        } else {
+                            val buf = mutableListOf(lines[i])
+                            var envDepth = Regex("\\\\begin\\s*\\{").findAll(trimmed).count() -
+                                Regex("\\\\end\\s*\\{").findAll(trimmed).count()
+                            i++
+                            while (i < lines.size && envDepth > 0) {
+                                val mLine = lines[i]
+                                buf.add(mLine)
+                                envDepth += Regex("\\\\begin\\s*\\{").findAll(mLine).count()
+                                envDepth -= Regex("\\\\end\\s*\\{").findAll(mLine).count()
+                                if (envDepth <= 0) break
+                                i++
+                            }
+                            buf.joinToString("\n").trim()
                         }
                     }
                     else -> LatexFormulaRenderer.unwrapDelimiters(trimmed)

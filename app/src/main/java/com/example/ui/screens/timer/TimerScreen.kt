@@ -145,22 +145,32 @@ fun TimerScreen(
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        // Os Citras permanecem visíveis durante TODA a fase de pausa (idle, pausada ou rodando) e na celebração (desativado no Modo Leve)
-        if (!isLiteMode) {
-            val showCitraBallsOrCelebration = !pomodoroState.isStopwatchMode &&
-                (pomodoroState.currentPhase == PomodoroPhase.BREAK || pendingCelebration != null)
-            val hasCitraBalls = citraTimerBallsJson.isNotBlank() && citraTimerBallsJson != "[]"
-            AnimatedVisibility(
-                visible = showCitraBallsOrCelebration && (hasCitraBalls || pendingCelebration != null),
-                enter = fadeIn(tween(350)),
-                exit = fadeOut(tween(280))
-            ) {
-                CitraPhysicsOverlay(
-                    ballsJson = citraTimerBallsJson,
-                    onBallsChanged = { viewModel.saveTimerCitraBallsJson(it) },
-                    celebrationMode = pendingCelebration != null
-                )
-            }
+        // Os Citras permanecem visíveis durante TODA a fase de pausa (idle, pausada ou rodando) e na celebração
+        val showCitraBallsOrCelebration = !pomodoroState.isStopwatchMode &&
+            (pomodoroState.currentPhase == PomodoroPhase.BREAK || pendingCelebration != null)
+        val hasCitraBalls = citraTimerBallsJson.isNotBlank() && citraTimerBallsJson != "[]"
+        val effectiveBallsJson = when {
+            hasCitraBalls -> citraTimerBallsJson
+            !pomodoroState.isStopwatchMode && pomodoroState.currentPhase == PomodoroPhase.BREAK ->
+                "[${pomodoroState.focusMinutes.coerceIn(1, 180)}]"
+            else -> citraTimerBallsJson
+        }
+        val shouldRenderCitraOverlay = showCitraBallsOrCelebration &&
+            (effectiveBallsJson.isNotBlank() && effectiveBallsJson != "[]" || pendingCelebration != null)
+        AnimatedVisibility(
+            visible = shouldRenderCitraOverlay,
+            enter = fadeIn(tween(350)),
+            exit = fadeOut(tween(280)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            CitraPhysicsOverlay(
+                ballsJson = effectiveBallsJson,
+                onBallsChanged = { viewModel.saveTimerCitraBallsJson(it) },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .testTag("citra_physics_overlay"),
+                celebrationMode = (pendingCelebration != null) && !isLiteMode
+            )
         }
 
         // Integrated celebratory view when a focus session finishes (dial collapses smoothly)

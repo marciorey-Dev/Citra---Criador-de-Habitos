@@ -9,7 +9,6 @@ import com.example.data.repository.CitraRepository
 import com.example.service.AlarmRingService
 import com.example.service.FocusDistractionService
 import com.example.service.TimerForegroundService
-import com.example.util.SoundEffectsManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -144,18 +143,18 @@ object TimerCompletionCoordinator {
 
                 val message = "Excelente dedicação de ${snapshot.focusMinutes}m! Pausa de ${snapshot.breakMinutes}m pronta."
                 if (AppForegroundTracker.isAppVisibleAndUnlocked(appContext) && !settings.pomodoroDisruptiveAlarm) {
-                    // Immediate integrated celebration inside TimerScreen + respectful completion chime
-                    try {
-                        SoundEffectsManager.playAlarmAudio(
-                            context = appContext,
-                            soundIdOrUri = sound,
-                            loop = false,
-                            overrideSilent = settings.overrideSilentMode
-                        )
-                    } catch (_: Exception) {}
-                    if (settings.vibrate) {
-                        NotificationHelper.triggerVibration(appContext, 350L)
-                    }
+                    // Immediate integrated celebration inside TimerScreen + real heads-up notification & chime
+                    NotificationHelper.showInstantNotification(
+                        context = appContext,
+                        id = NotificationHelper.TIMER_ALERT_NOTIFICATION_ID,
+                        channelId = NotificationHelper.CHANNEL_ALERTS,
+                        title = celebrationTitle,
+                        message = message,
+                        customSoundUriString = sound,
+                        vibratePhone = settings.vibrate,
+                        loopAlarm = false,
+                        useFullScreen = false
+                    )
                 } else {
                     // Screen locked, app backgrounded, or disruptive session alarm enabled: ring via dedicated AlarmRingService + FullScreenIntent (AlarmActivity)
                     AlarmRingService.startAlarm(
@@ -203,17 +202,17 @@ object TimerCompletionCoordinator {
                 }
 
                 if (AppForegroundTracker.isAppVisibleAndUnlocked(appContext) && !settings.pomodoroDisruptiveAlarm) {
-                    try {
-                        SoundEffectsManager.playAlarmAudio(
-                            context = appContext,
-                            soundIdOrUri = sound,
-                            loop = false,
-                            overrideSilent = settings.overrideSilentMode
-                        )
-                    } catch (_: Exception) {}
-                    if (settings.vibrate) {
-                        NotificationHelper.triggerVibration(appContext, 350L)
-                    }
+                    NotificationHelper.showInstantNotification(
+                        context = appContext,
+                        id = NotificationHelper.TIMER_ALERT_NOTIFICATION_ID,
+                        channelId = NotificationHelper.CHANNEL_ALERTS,
+                        title = title,
+                        message = message,
+                        customSoundUriString = sound,
+                        vibratePhone = settings.vibrate,
+                        loopAlarm = false,
+                        useFullScreen = false
+                    )
                 } else {
                     AlarmRingService.startAlarm(
                         context = appContext,
