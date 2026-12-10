@@ -139,8 +139,22 @@ object InlineMarkdownHelper {
         }
     }
 
+    private const val INLINE_CACHE_MAX_ENTRIES = 512
+    private const val INLINE_CACHE_MAX_CHARS = 1_500
+    private val inlineCacheLock = Any()
+    private val inlineAnalyzeCache = object : LinkedHashMap<String, AnalyzedInline>(256, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, AnalyzedInline>?): Boolean {
+            return size > INLINE_CACHE_MAX_ENTRIES
+        }
+    }
+
     internal fun analyzeInlineSpans(rawText: String): AnalyzedInline {
         val n = rawText.length
+        if (n <= INLINE_CACHE_MAX_CHARS) {
+            synchronized(inlineCacheLock) {
+                inlineAnalyzeCache[rawText]?.let { return it }
+            }
+        }
         val hidden = BooleanArray(n)
         val protectedChars = BooleanArray(n)
         val atomics = mutableListOf<AtomicToken>()
@@ -527,12 +541,18 @@ object InlineMarkdownHelper {
             i++
         }
 
-        return AnalyzedInline(
+        val result = AnalyzedInline(
             styleSpans = styleSpans,
             hidden = hidden,
             atomics = atomics,
             linkLabels = linkLabels
         )
+        if (n <= INLINE_CACHE_MAX_CHARS) {
+            synchronized(inlineCacheLock) {
+                inlineAnalyzeCache[rawText] = result
+            }
+        }
+        return result
     }
 
     private fun matchInlineHtmlTag(text: String, pos: Int): HtmlTagMatch? {

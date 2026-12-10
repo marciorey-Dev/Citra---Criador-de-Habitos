@@ -68,6 +68,22 @@ object ObsidianMarkdownEngine {
     private val IMAGE_TOKEN_REGEX = Regex("(!\\[(?!audio:)([^\\]\\n]*)\\]\\(([^)\\n]*)\\))")
     private val IMAGE_BARE_TOKEN_REGEX = Regex("(!\\[(?!audio:)([^\\]\\n]*)\\]\\s*((?:https?://|file://|content://|/)[^\\s\\n]+|[^\\s\\n()]+\\.(?:png|jpe?g|webp|gif|bmp)(?:\\?[^\\s\\n]*)?))", RegexOption.IGNORE_CASE)
 
+    private data class InactivePreviewCacheKey(
+        val text: String,
+        val primaryValue: ULong,
+        val textValue: ULong,
+        val isDarkBg: Boolean
+    )
+
+    private const val INACTIVE_PREVIEW_CACHE_MAX = 48
+    private const val INACTIVE_PREVIEW_CACHE_MAX_CHARS = 15_000
+    private val inactivePreviewCacheLock = Any()
+    private val inactivePreviewCache = object : LinkedHashMap<InactivePreviewCacheKey, AnnotatedString>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<InactivePreviewCacheKey, AnnotatedString>?): Boolean {
+            return size > INACTIVE_PREVIEW_CACHE_MAX
+        }
+    }
+
     private fun safeAddStyle(
         builder: AnnotatedString.Builder,
         style: SpanStyle,
@@ -129,6 +145,22 @@ object ObsidianMarkdownEngine {
         hasSelection: Boolean = true
     ): AnnotatedString {
         if (text.isEmpty()) return AnnotatedString("")
+
+        val cacheKey = if (!hasSelection && text.length <= INACTIVE_PREVIEW_CACHE_MAX_CHARS) {
+            InactivePreviewCacheKey(
+                text = text,
+                primaryValue = primaryColor.value,
+                textValue = textColor.value,
+                isDarkBg = isDarkBg
+            )
+        } else {
+            null
+        }
+        if (cacheKey != null) {
+            synchronized(inactivePreviewCacheLock) {
+                inactivePreviewCache[cacheKey]?.let { return it }
+            }
+        }
 
         return try {
             val textLen = text.length
@@ -339,7 +371,13 @@ object ObsidianMarkdownEngine {
                 idx++
             }
 
-            builder.toAnnotatedString()
+            val built = builder.toAnnotatedString()
+            if (cacheKey != null) {
+                synchronized(inactivePreviewCacheLock) {
+                    inactivePreviewCache[cacheKey] = built
+                }
+            }
+            built
         } catch (_: Throwable) {
             AnnotatedString(text)
         }

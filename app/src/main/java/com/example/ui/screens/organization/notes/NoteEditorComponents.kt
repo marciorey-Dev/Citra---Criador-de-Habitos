@@ -60,12 +60,17 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.ui.theme.GreenAccent
 import com.example.util.CodeHighlighter
+import com.example.util.DevicePerformanceHelper
 import com.example.util.InlineMarkdownHelper
 import com.example.util.LatexFormulaRenderer
+import com.example.util.LocalCitraLiteMode
 import com.example.util.MathBeautifier
 import com.example.util.NoteAudioPlaybackManager
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 /**
  * Visual renderer for individual Markdown blocks with smooth inline formatting,
@@ -726,8 +731,11 @@ fun VisualBlockItem(
                     Spacer(modifier = Modifier.height(4.dp))
 
                     if (isReadOnly) {
+                        val highlightedCode = remember(block.code, block.language) {
+                            CodeHighlighter.highlight(block.code, block.language)
+                        }
                         Text(
-                            text = CodeHighlighter.highlight(block.code, block.language),
+                            text = highlightedCode,
                             fontFamily = FontFamily.Monospace,
                             fontSize = 13.sp,
                             color = Color(0xFFF8FAFC),
@@ -1112,6 +1120,15 @@ fun VisualBlockItem(
 
                     // Side-by-side or Centered image preview
                     if (block.url.isNotBlank()) {
+                        val isLiteModeImg = LocalCitraLiteMode.current
+                        val maxImgDimPx = if (isLiteModeImg) DevicePerformanceHelper.LITE_MAX_IMAGE_DIMENSION_PX else 1080
+                        val imageModel = remember(block.url, maxImgDimPx, context) {
+                            ImageRequest.Builder(context)
+                                .data(block.url)
+                                .size(maxImgDimPx)
+                                .crossfade(false)
+                                .build()
+                        }
                         val hasSideText = block.widthPercent < 100 && (block.alignment == "left" || block.alignment == "right")
                         val imageFraction = (block.widthPercent / 100f).coerceIn(0.25f, 0.75f)
 
@@ -1124,7 +1141,7 @@ fun VisualBlockItem(
                                 if (block.alignment == "left") {
                                     Box(modifier = Modifier.weight(imageFraction)) {
                                         AsyncImage(
-                                            model = block.url,
+                                            model = imageModel,
                                             contentDescription = "Imagem",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -1163,7 +1180,7 @@ fun VisualBlockItem(
                                     )
                                     Box(modifier = Modifier.weight(imageFraction)) {
                                         AsyncImage(
-                                            model = block.url,
+                                            model = imageModel,
                                             contentDescription = "Imagem",
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier
@@ -1183,7 +1200,7 @@ fun VisualBlockItem(
                             }
                             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = alignArrangement) {
                                 AsyncImage(
-                                    model = block.url,
+                                    model = imageModel,
                                     contentDescription = "Imagem",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -1440,9 +1457,20 @@ private fun AudioBlockPlayer(
         }
     }
 
-    val playbackState by NoteAudioPlaybackManager.playbackState.collectAsState()
-    val isCurrentAudio = NoteAudioPlaybackManager.isCurrentAudio(block.id, effectiveUrl)
-    val isPlayingThis = isCurrentAudio && playbackState.isPlaying
+    val playbackState by remember(block.id, effectiveUrl) {
+        val normTarget = effectiveUrl.trim().removePrefix("file://").removeSuffix("/")
+        NoteAudioPlaybackManager.playbackState
+            .map { s ->
+                val isMatch = s.playingBlockId == block.id ||
+                    (s.currentUrl.isNotBlank() &&
+                        s.currentUrl.trim().removePrefix("file://").removeSuffix("/")
+                            .equals(normTarget, ignoreCase = true))
+                if (isMatch) s else null
+            }
+            .distinctUntilChanged()
+    }.collectAsState(initial = null)
+    val isCurrentAudio = playbackState != null
+    val isPlayingThis = playbackState?.isPlaying == true
 
     var isEditingTitle by remember(block.id) { mutableStateOf(false) }
     var titleDraft by remember(block.id, block.title) { mutableStateOf(block.title) }
@@ -1450,14 +1478,14 @@ private fun AudioBlockPlayer(
     var showVolumeSlider by remember { mutableStateOf(false) }
     var localVolume by remember(block.volume) { mutableFloatStateOf(block.volume) }
 
-    LaunchedEffect(playbackState.volume, isCurrentAudio) {
+    LaunchedEffect(playbackState?.volume, isCurrentAudio) {
         if (isCurrentAudio) {
-            localVolume = playbackState.volume
+            playbackState?.let { localVolume = it.volume }
         }
     }
 
-    val currentPosition = if (isCurrentAudio) playbackState.currentPositionMs else 0
-    val duration = if (isCurrentAudio) playbackState.durationMs else 0
+    val currentPosition = playbackState?.currentPositionMs ?: 0
+    val duration = playbackState?.durationMs ?: 0
 
     fun formatTime(ms: Int): String {
         val totalSec = (ms / 1000).coerceAtLeast(0)
