@@ -41,6 +41,9 @@ interface TaskDao {
     @Update
     suspend fun updateTask(task: Task)
 
+    @Query("UPDATE tasks SET calendarEventId = :calendarEventId, lastCalendarSyncAt = :lastCalendarSyncAt WHERE id = :taskId")
+    suspend fun updateCalendarSyncMeta(taskId: Long, calendarEventId: Long?, lastCalendarSyncAt: Long?)
+
     @Delete
     suspend fun deleteTask(task: Task)
 

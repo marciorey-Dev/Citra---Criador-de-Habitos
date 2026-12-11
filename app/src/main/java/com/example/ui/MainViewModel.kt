@@ -1558,9 +1558,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             _userMessage.emit("Tarefa criada com sucesso!")
-            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
-                refreshExternalCalendarEvents(_selectedCalendarDate.value)
-            }
         }
     }
 
@@ -1569,9 +1566,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             repository.updateTask(task)
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
             _userMessage.emit("Tarefa atualizada!")
-            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
-                refreshExternalCalendarEvents(_selectedCalendarDate.value)
-            }
         }
     }
 
@@ -1591,9 +1585,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _userMessage.emit("Tarefa marcada como 'Não vou fazer'")
             } else {
                 _userMessage.emit("Tarefa reativada!")
-            }
-            if (_hasCalendarPermission.value && preferencesManager.calendarSyncEnabled.value) {
-                refreshExternalCalendarEvents(_selectedCalendarDate.value)
             }
         }
     }
@@ -2530,7 +2521,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             )
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
-            refreshExternalCalendarEvents()
             val msg = if (reminderTime.isNotBlank()) {
                 "Hábito '$title' adicionado (lembrete às $reminderTime)!"
             } else {
@@ -2544,7 +2534,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateHabit(habit)
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
-            refreshExternalCalendarEvents()
             _userMessage.emit("Hábito atualizado!")
         }
     }
@@ -2622,14 +2611,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.example.notifications.NotificationHelper.cancelHabitReminder(getApplication(), habit.id)
             com.example.notifications.NextAlarmScheduler.scheduleNextAlarm(getApplication())
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
-            if (habit.calendarEventId != null || habit.syncToCalendar) {
-                com.example.calendar.CalendarContractSyncEngine.deleteHabitEvent(
-                    context = getApplication(),
-                    calendarEventId = habit.calendarEventId,
-                    fallbackTitle = habit.title
-                )
-                refreshExternalCalendarEvents()
-            }
             if (_pomodoroState.value.linkedHabit?.id == habit.id) {
                 _pomodoroState.update { it.copy(linkedHabit = null) }
             }
@@ -3173,6 +3154,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setTargetCalendarId(calendarId: Long?) {
+        com.example.calendar.CalendarContractSyncEngine.invalidateCaches()
         preferencesManager.setTargetCalendarId(calendarId)
     }
 
@@ -3322,15 +3304,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         try {
             val observer = object : android.database.ContentObserver(android.os.Handler(android.os.Looper.getMainLooper())) {
                 override fun onChange(selfChange: Boolean) {
+                    if (com.example.calendar.CalendarContractSyncEngine.wasRecentlyWrittenByCitra(3_000L)) {
+                        return
+                    }
                     calendarObserverRefreshJob?.cancel()
                     calendarObserverRefreshJob = viewModelScope.launch(Dispatchers.IO) {
                         delay(1200L)
+                        if (com.example.calendar.CalendarContractSyncEngine.wasRecentlyWrittenByCitra(3_000L)) {
+                            return@launch
+                        }
                         refreshExternalCalendarEvents(_selectedCalendarDate.value)
                         if (preferencesManager.calendarSyncEnabled.value) {
                             com.example.calendar.CalendarContractSyncEngine.syncAllPendingAndTrackedTasks(
                                 context = ctx,
                                 database = database,
-                                prefs = preferencesManager
+                                prefs = preferencesManager,
+                                forceReconcile = false
                             )
                         }
                     }

@@ -21,6 +21,9 @@ interface HabitDao {
     @Update
     suspend fun updateHabit(habit: Habit)
 
+    @Query("UPDATE habits SET calendarEventId = :calendarEventId, lastCalendarSyncAt = :lastCalendarSyncAt WHERE id = :habitId")
+    suspend fun updateCalendarSyncMeta(habitId: Long, calendarEventId: Long?, lastCalendarSyncAt: Long?)
+
     @Delete
     suspend fun deleteHabit(habit: Habit)
 

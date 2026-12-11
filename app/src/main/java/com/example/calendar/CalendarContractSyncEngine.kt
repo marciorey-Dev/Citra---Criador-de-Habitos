@@ -1,11 +1,14 @@
 package com.example.calendar
 
 import android.Manifest
+import android.accounts.Account
+import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.Bundle
 import android.provider.CalendarContract
 import androidx.core.content.ContextCompat
 import com.example.data.local.AppDatabase
@@ -39,15 +42,72 @@ object CalendarContractSyncEngine {
     /** Google Calendar Mango / Manga event color for Citra habits (#F6BF26). */
     const val HABIT_CITRA_EVENT_COLOR: Int = 0xFFF6BF26.toInt()
 
+    private const val NO_COLOR_KEY_SENTINEL = "__NONE__"
+    private const val TARGET_CALENDAR_CACHE_TTL_MS = 60_000L
+
     private val syncMutex = Mutex()
     private val orangeColorKeyCache = ConcurrentHashMap<Long, String>()
     private val mangoColorKeyCache = ConcurrentHashMap<Long, String>()
+    private val calendarAccountCache = ConcurrentHashMap<Long, CalendarAccountMeta>()
+
+    @Volatile
+    private var cachedTargetCalendarId: Long? = null
+
+    @Volatile
+    private var cachedTargetCalendarPrefId: Long? = null
+
+    @Volatile
+    private var cachedTargetCalendarAtMs: Long = 0L
+
+    @Volatile
+    private var lastInternalWriteAtMs: Long = 0L
+
+    private data class CalendarAccountMeta(
+        val accountName: String,
+        val accountType: String
+    )
 
     private data class ExistingEventMeta(
         val startMs: Long,
         val isDeleted: Boolean,
         val calendarId: Long
     )
+
+    private data class ExistingEventSnapshot(
+        val eventId: Long,
+        val title: String,
+        val startMs: Long,
+        val endMs: Long,
+        val duration: String,
+        val rrule: String,
+        val hasAlarm: Boolean,
+        val isDeleted: Boolean,
+        val calendarId: Long
+    ) {
+        fun toMeta(): ExistingEventMeta = ExistingEventMeta(
+            startMs = startMs,
+            isDeleted = isDeleted,
+            calendarId = calendarId
+        )
+    }
+
+    fun invalidateCaches() {
+        cachedTargetCalendarId = null
+        cachedTargetCalendarPrefId = null
+        cachedTargetCalendarAtMs = 0L
+        orangeColorKeyCache.clear()
+        mangoColorKeyCache.clear()
+        calendarAccountCache.clear()
+    }
+
+    fun wasRecentlyWrittenByCitra(windowMs: Long = 3_000L): Boolean {
+        val writtenAt = lastInternalWriteAtMs
+        return writtenAt > 0L && (System.currentTimeMillis() - writtenAt) in 0L..windowMs
+    }
+
+    private fun markInternalCalendarWrite() {
+        lastInternalWriteAtMs = System.currentTimeMillis()
+    }
 
     fun hasCalendarPermissions(context: Context): Boolean {
         val readGranted = ContextCompat.checkSelfPermission(
@@ -256,14 +316,34 @@ object CalendarContractSyncEngine {
     }
 
     fun resolveTargetCalendarId(context: Context, prefs: PreferencesManager): Long? {
+        val configuredId = prefs.targetCalendarId.value
+        val now = System.currentTimeMillis()
+        val cached = cachedTargetCalendarId
+        if (cached != null &&
+            cachedTargetCalendarPrefId == configuredId &&
+            (now - cachedTargetCalendarAtMs) < TARGET_CALENDAR_CACHE_TTL_MS
+        ) {
+            return cached
+        }
         val calendars = queryDeviceCalendars(context)
         val writable = calendars.filter { it.accessLevel >= CalendarContract.Calendars.CAL_ACCESS_CONTRIBUTOR }
-        if (writable.isEmpty()) return null
-        val configuredId = prefs.targetCalendarId.value
-        if (configuredId != null) {
-            writable.firstOrNull { it.id == configuredId }?.let { return it.id }
+        if (writable.isEmpty()) {
+            cachedTargetCalendarId = null
+            cachedTargetCalendarPrefId = configuredId
+            cachedTargetCalendarAtMs = 0L
+            return null
         }
-        return writable.firstOrNull { it.isPrimary }?.id ?: writable.first().id
+        val resolved = if (configuredId != null) {
+            writable.firstOrNull { it.id == configuredId }?.id
+                ?: writable.firstOrNull { it.isPrimary }?.id
+                ?: writable.first().id
+        } else {
+            writable.firstOrNull { it.isPrimary }?.id ?: writable.first().id
+        }
+        cachedTargetCalendarId = resolved
+        cachedTargetCalendarPrefId = configuredId
+        cachedTargetCalendarAtMs = now
+        return resolved
     }
 
     fun queryExternalEvents(
@@ -385,14 +465,16 @@ object CalendarContractSyncEngine {
         prefs: PreferencesManager
     ): Task = withContext(Dispatchers.IO) {
         syncMutex.withLock {
-            upsertTaskEventLocked(context, task, prefs)
+            upsertTaskEventLocked(context, task, prefs, requestSyncImmediately = true)
         }
     }
 
     private suspend fun upsertTaskEventLocked(
         context: Context,
         task: Task,
-        prefs: PreferencesManager
+        prefs: PreferencesManager,
+        requestSyncImmediately: Boolean = true,
+        touchedCalendarIds: MutableSet<Long>? = null
     ): Task {
         if (!hasCalendarPermissions(context)) return task
 
@@ -400,7 +482,12 @@ object CalendarContractSyncEngine {
             prefs.isCategoryCalendarSyncEnabled(task.category)
         if (!shouldSync) {
             if (task.calendarEventId != null) {
+                val calId = querySingleEventMeta(context, task.calendarEventId)?.calendarId
                 deleteTaskEventInternal(context, task.calendarEventId)
+                if (calId != null && calId > 0L) {
+                    touchedCalendarIds?.add(calId)
+                    if (requestSyncImmediately) requestExpeditedCalendarSync(context, calId)
+                }
                 return task.copy(
                     calendarEventId = null,
                     lastCalendarSyncAt = System.currentTimeMillis()
@@ -443,10 +530,16 @@ object CalendarContractSyncEngine {
                             values.put(CalendarContract.Events.EVENT_COLOR_KEY, colorKey)
                         }
                     }
+                    markInternalCalendarWrite()
                     val updateUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId)
                     val updatedRows = context.contentResolver.update(updateUri, values, null, null)
                     if (updatedRows > 0) {
                         syncEventReminders(context, existingId, task)
+                        markInternalCalendarWrite()
+                        if (calIdForColor != null && calIdForColor > 0L) {
+                            touchedCalendarIds?.add(calIdForColor)
+                            if (requestSyncImmediately) requestExpeditedCalendarSync(context, calIdForColor)
+                        }
                         return task.copy(lastCalendarSyncAt = now)
                     }
                 }
@@ -457,17 +550,23 @@ object CalendarContractSyncEngine {
             resolveOrangeColorKeyForCalendar(context, targetCalendarId)?.let { colorKey ->
                 values.put(CalendarContract.Events.EVENT_COLOR_KEY, colorKey)
             }
+            markInternalCalendarWrite()
             val insertedUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
             val newId = insertedUri?.lastPathSegment?.toLongOrNull()
             return if (newId != null && newId > 0L) {
                 syncEventReminders(context, newId, task)
+                markInternalCalendarWrite()
+                touchedCalendarIds?.add(targetCalendarId)
+                if (requestSyncImmediately) requestExpeditedCalendarSync(context, targetCalendarId)
                 task.copy(calendarEventId = newId, lastCalendarSyncAt = now)
             } else {
+                cachedTargetCalendarId = null
                 task
             }
         } catch (_: SecurityException) {
             return task
         } catch (_: Exception) {
+            cachedTargetCalendarId = null
             return task
         }
     }
@@ -478,14 +577,16 @@ object CalendarContractSyncEngine {
         prefs: PreferencesManager
     ): Habit = withContext(Dispatchers.IO) {
         syncMutex.withLock {
-            upsertHabitEventLocked(context, habit, prefs)
+            upsertHabitEventLocked(context, habit, prefs, requestSyncImmediately = true)
         }
     }
 
     private suspend fun upsertHabitEventLocked(
         context: Context,
         habit: Habit,
-        prefs: PreferencesManager
+        prefs: PreferencesManager,
+        requestSyncImmediately: Boolean = true,
+        touchedCalendarIds: MutableSet<Long>? = null
     ): Habit {
         if (!hasCalendarPermissions(context)) return habit
 
@@ -493,7 +594,12 @@ object CalendarContractSyncEngine {
             prefs.isCategoryCalendarSyncEnabled(habit.category)
         if (!shouldSync) {
             if (habit.calendarEventId != null) {
+                val calId = querySingleEventMeta(context, habit.calendarEventId)?.calendarId
                 deleteTaskEventInternal(context, habit.calendarEventId)
+                if (calId != null && calId > 0L) {
+                    touchedCalendarIds?.add(calId)
+                    if (requestSyncImmediately) requestExpeditedCalendarSync(context, calId)
+                }
                 return habit.copy(
                     calendarEventId = null,
                     lastCalendarSyncAt = System.currentTimeMillis()
@@ -533,10 +639,16 @@ object CalendarContractSyncEngine {
                             values.put(CalendarContract.Events.EVENT_COLOR_KEY, colorKey)
                         }
                     }
+                    markInternalCalendarWrite()
                     val updateUri = ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, existingId)
                     val updatedRows = context.contentResolver.update(updateUri, values, null, null)
                     if (updatedRows > 0) {
                         syncHabitEventReminders(context, existingId, habit)
+                        markInternalCalendarWrite()
+                        if (calIdForColor != null && calIdForColor > 0L) {
+                            touchedCalendarIds?.add(calIdForColor)
+                            if (requestSyncImmediately) requestExpeditedCalendarSync(context, calIdForColor)
+                        }
                         return habit.copy(lastCalendarSyncAt = now)
                     }
                 }
@@ -547,17 +659,23 @@ object CalendarContractSyncEngine {
             resolveMangoColorKeyForCalendar(context, targetCalendarId)?.let { colorKey ->
                 values.put(CalendarContract.Events.EVENT_COLOR_KEY, colorKey)
             }
+            markInternalCalendarWrite()
             val insertedUri = context.contentResolver.insert(CalendarContract.Events.CONTENT_URI, values)
             val newId = insertedUri?.lastPathSegment?.toLongOrNull()
             return if (newId != null && newId > 0L) {
                 syncHabitEventReminders(context, newId, habit)
+                markInternalCalendarWrite()
+                touchedCalendarIds?.add(targetCalendarId)
+                if (requestSyncImmediately) requestExpeditedCalendarSync(context, targetCalendarId)
                 habit.copy(calendarEventId = newId, lastCalendarSyncAt = now)
             } else {
+                cachedTargetCalendarId = null
                 habit
             }
         } catch (_: SecurityException) {
             return habit
         } catch (_: Exception) {
+            cachedTargetCalendarId = null
             return habit
         }
     }
@@ -620,8 +738,9 @@ object CalendarContractSyncEngine {
         return findBest(minGreen = 130) ?: findBest(minGreen = 100)
     }
 
-    private fun queryCalendarEventColors(context: Context, calendarId: Long): List<Pair<String, Int>> {
-        if (calendarId <= 0L || !hasReadCalendarPermission(context)) return emptyList()
+    private fun resolveCalendarAccountMeta(context: Context, calendarId: Long): CalendarAccountMeta? {
+        if (calendarId <= 0L || !hasReadCalendarPermission(context)) return null
+        calendarAccountCache[calendarId]?.let { return it }
         return try {
             var accountName = ""
             var accountType = ""
@@ -639,14 +758,50 @@ object CalendarContractSyncEngine {
                     if (typeIdx >= 0) accountType = c.getString(typeIdx).orEmpty()
                 }
             }
-            if (accountName.isBlank() || accountType.isBlank()) return emptyList()
+            if (accountName.isBlank() || accountType.isBlank()) {
+                null
+            } else {
+                CalendarAccountMeta(accountName, accountType).also {
+                    calendarAccountCache[calendarId] = it
+                }
+            }
+        } catch (_: Exception) {
+            null
+        }
+    }
 
+    internal fun shouldRequestExpeditedSyncForAccount(accountType: String): Boolean {
+        val clean = accountType.trim()
+        if (clean.isBlank()) return false
+        return !clean.equals("LOCAL", ignoreCase = true) &&
+            !clean.equals("com.android.local", ignoreCase = true)
+    }
+
+    fun requestExpeditedCalendarSync(context: Context, calendarId: Long?) {
+        if (calendarId == null || calendarId <= 0L) return
+        val meta = resolveCalendarAccountMeta(context, calendarId) ?: return
+        if (!shouldRequestExpeditedSyncForAccount(meta.accountType)) return
+        try {
+            val account = Account(meta.accountName, meta.accountType)
+            val extras = Bundle().apply {
+                putBoolean(ContentResolver.SYNC_EXTRAS_MANUAL, true)
+                putBoolean(ContentResolver.SYNC_EXTRAS_EXPEDITED, true)
+            }
+            ContentResolver.requestSync(account, CalendarContract.AUTHORITY, extras)
+        } catch (_: Exception) {
+        }
+    }
+
+    private fun queryCalendarEventColors(context: Context, calendarId: Long): List<Pair<String, Int>> {
+        if (calendarId <= 0L || !hasReadCalendarPermission(context)) return emptyList()
+        val meta = resolveCalendarAccountMeta(context, calendarId) ?: return emptyList()
+        return try {
             val candidates = mutableListOf<Pair<String, Int>>()
             context.contentResolver.query(
                 CalendarContract.Colors.CONTENT_URI,
                 arrayOf(CalendarContract.Colors.COLOR_KEY, CalendarContract.Colors.COLOR),
                 "${CalendarContract.Colors.COLOR_TYPE} = ? AND ${CalendarContract.Colors.ACCOUNT_NAME} = ? AND ${CalendarContract.Colors.ACCOUNT_TYPE} = ?",
-                arrayOf(CalendarContract.Colors.TYPE_EVENT.toString(), accountName, accountType),
+                arrayOf(CalendarContract.Colors.TYPE_EVENT.toString(), meta.accountName, meta.accountType),
                 null
             )?.use { c ->
                 val keyIdx = c.getColumnIndex(CalendarContract.Colors.COLOR_KEY)
@@ -665,20 +820,24 @@ object CalendarContractSyncEngine {
 
     private fun resolveOrangeColorKeyForCalendar(context: Context, calendarId: Long): String? {
         if (calendarId <= 0L || !hasReadCalendarPermission(context)) return null
-        orangeColorKeyCache[calendarId]?.let { return it }
-        val candidates = queryCalendarEventColors(context, calendarId)
-        return findClosestOrangeColorKey(candidates)?.also { resolved ->
-            orangeColorKeyCache[calendarId] = resolved
+        orangeColorKeyCache[calendarId]?.let { cached ->
+            return if (cached == NO_COLOR_KEY_SENTINEL) null else cached
         }
+        val candidates = queryCalendarEventColors(context, calendarId)
+        val resolved = findClosestOrangeColorKey(candidates)
+        orangeColorKeyCache[calendarId] = resolved ?: NO_COLOR_KEY_SENTINEL
+        return resolved
     }
 
     private fun resolveMangoColorKeyForCalendar(context: Context, calendarId: Long): String? {
         if (calendarId <= 0L || !hasReadCalendarPermission(context)) return null
-        mangoColorKeyCache[calendarId]?.let { return it }
-        val candidates = queryCalendarEventColors(context, calendarId)
-        return findClosestMangoColorKey(candidates)?.also { resolved ->
-            mangoColorKeyCache[calendarId] = resolved
+        mangoColorKeyCache[calendarId]?.let { cached ->
+            return if (cached == NO_COLOR_KEY_SENTINEL) null else cached
         }
+        val candidates = queryCalendarEventColors(context, calendarId)
+        val resolved = findClosestMangoColorKey(candidates)
+        mangoColorKeyCache[calendarId] = resolved ?: NO_COLOR_KEY_SENTINEL
+        return resolved
     }
 
     internal fun buildReminderMinutesForTask(task: Task): List<Int> {
@@ -732,7 +891,16 @@ object CalendarContractSyncEngine {
         calendarEventId: Long?,
         fallbackTitle: String? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        deleteTaskEventInternal(context, calendarEventId, fallbackTitle)
+        val calId = if (calendarEventId != null && calendarEventId > 0L) {
+            querySingleEventMeta(context, calendarEventId)?.calendarId
+        } else {
+            null
+        }
+        val deleted = deleteTaskEventInternal(context, calendarEventId, fallbackTitle)
+        if (deleted && calId != null && calId > 0L) {
+            requestExpeditedCalendarSync(context, calId)
+        }
+        deleted
     }
 
     suspend fun deleteHabitEvent(
@@ -740,7 +908,16 @@ object CalendarContractSyncEngine {
         calendarEventId: Long?,
         fallbackTitle: String? = null
     ): Boolean = withContext(Dispatchers.IO) {
-        deleteTaskEventInternal(context, calendarEventId, fallbackTitle)
+        val calId = if (calendarEventId != null && calendarEventId > 0L) {
+            querySingleEventMeta(context, calendarEventId)?.calendarId
+        } else {
+            null
+        }
+        val deleted = deleteTaskEventInternal(context, calendarEventId, fallbackTitle)
+        if (deleted && calId != null && calId > 0L) {
+            requestExpeditedCalendarSync(context, calId)
+        }
+        deleted
     }
 
     private fun deleteTaskEventInternal(
@@ -751,6 +928,7 @@ object CalendarContractSyncEngine {
         if (!hasCalendarPermissions(context)) {
             return false
         }
+        markInternalCalendarWrite()
         var deleted = false
         if (calendarEventId != null && calendarEventId > 0L) {
             try {
@@ -779,13 +957,17 @@ object CalendarContractSyncEngine {
             } catch (_: SecurityException) {
             } catch (_: Exception) {}
         }
+        if (deleted) {
+            markInternalCalendarWrite()
+        }
         return deleted
     }
 
     suspend fun syncAllPendingAndTrackedTasks(
         context: Context,
         database: AppDatabase,
-        prefs: PreferencesManager
+        prefs: PreferencesManager,
+        forceReconcile: Boolean = true
     ): Int = withContext(Dispatchers.IO) {
         if (!hasCalendarPermissions(context) || !prefs.calendarSyncEnabled.value) {
             return@withContext 0
@@ -794,47 +976,78 @@ object CalendarContractSyncEngine {
         syncMutex.withLock {
             val taskDao = database.taskDao()
             val allTasks = taskDao.getAllTasksSync()
+            val snapshotsById = queryAllCitraEventsSnapshot(context)
+            val touchedCalendarIds = mutableSetOf<Long>()
             var syncedCount = 0
             val isoDateTimeFormat = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            val defaultDurationMinutes = prefs.calendarDefaultDurationMinutes.value.coerceIn(10, 240)
+            val markCompletedInTitle = prefs.calendarMarkCompletedInTitle.value
 
             for (rawTask in allTasks) {
                 var currentTask = rawTask
                 val shouldSync = shouldSyncTaskToCalendar(currentTask, true) &&
                     prefs.isCategoryCalendarSyncEnabled(currentTask.category)
 
-                // 1. Check if externally edited time in Google Calendar needs to be pulled back into Citra
+                // 1. Check if externally edited/deleted in Google Calendar
                 val evId = currentTask.calendarEventId
-                if (evId != null && evId > 0L && shouldSync) {
-                    val externalInfo = querySingleEventMeta(context, evId)
-                    if (externalInfo != null) {
-                        if (externalInfo.isDeleted) {
-                            currentTask = currentTask.copy(calendarEventId = null, lastCalendarSyncAt = System.currentTimeMillis())
-                            taskDao.updateTask(currentTask)
-                            continue
-                        }
-                        val extStartMs = externalInfo.startMs
-                        val localStartMs = currentTask.getEffectiveDueTimestamp()
-                        if (extStartMs > 0L && localStartMs != null && kotlin.math.abs(extStartMs - localStartMs) > 60_000L) {
-                            val newDueText = isoDateTimeFormat.format(Date(extStartMs))
-                            currentTask = currentTask.copy(
-                                dueDateTimestamp = extStartMs,
-                                dueDateText = newDueText,
-                                lastCalendarSyncAt = System.currentTimeMillis()
-                            )
-                            taskDao.updateTask(currentTask)
-                            syncedCount++
-                            continue
-                        }
+                val snapshot = if (evId != null && evId > 0L) snapshotsById[evId] else null
+                val externalInfo = if (evId != null && evId > 0L) {
+                    snapshot?.toMeta() ?: querySingleEventMeta(context, evId)
+                } else {
+                    null
+                }
+
+                if (evId != null && evId > 0L && shouldSync && externalInfo != null) {
+                    if (externalInfo.isDeleted) {
+                        currentTask = currentTask.copy(calendarEventId = null, lastCalendarSyncAt = System.currentTimeMillis())
+                        taskDao.updateTask(currentTask)
+                        continue
+                    }
+                    val extStartMs = externalInfo.startMs
+                    val localStartMs = currentTask.getEffectiveDueTimestamp()
+                    if (extStartMs > 0L && localStartMs != null && kotlin.math.abs(extStartMs - localStartMs) > 60_000L) {
+                        val newDueText = isoDateTimeFormat.format(Date(extStartMs))
+                        currentTask = currentTask.copy(
+                            dueDateTimestamp = extStartMs,
+                            dueDateText = newDueText,
+                            lastCalendarSyncAt = System.currentTimeMillis()
+                        )
+                        taskDao.updateTask(currentTask)
+                        syncedCount++
+                        continue
                     }
                 }
 
-                // 2. Push/clean up Citra -> Calendar (Abóbora)
-                val needsPushOrCleanup =
+                // 2. Push/clean up Citra -> Calendar (Abóbora) only when needed or mismatched
+                val needsInitialPushOrCleanup =
                     (shouldSync && (currentTask.calendarEventId == null || currentTask.lastCalendarSyncAt == null)) ||
                         (!shouldSync && currentTask.calendarEventId != null)
 
-                if (needsPushOrCleanup || currentTask.calendarEventId != null) {
-                    val updated = upsertTaskEventLocked(context, currentTask, prefs)
+                val needsReconcileUpdate = if (!needsInitialPushOrCleanup && shouldSync && forceReconcile) {
+                    val expectedStartMs = currentTask.getEffectiveDueTimestamp()
+                    val expectedTitle = if (currentTask.isCompleted && markCompletedInTitle) {
+                        "[✓] ${currentTask.title}"
+                    } else {
+                        currentTask.title
+                    }
+                    val expectedAlert = !currentTask.isCompleted && !currentTask.isWontDo
+                    snapshot == null ||
+                        snapshot.title != expectedTitle ||
+                        expectedStartMs == null ||
+                        kotlin.math.abs(snapshot.startMs - expectedStartMs) > 60_000L ||
+                        snapshot.hasAlarm != expectedAlert
+                } else {
+                    false
+                }
+
+                if (needsInitialPushOrCleanup || needsReconcileUpdate) {
+                    val updated = upsertTaskEventLocked(
+                        context = context,
+                        task = currentTask,
+                        prefs = prefs,
+                        requestSyncImmediately = false,
+                        touchedCalendarIds = touchedCalendarIds
+                    )
                     if (updated != currentTask) {
                         taskDao.updateTask(updated)
                         syncedCount++
@@ -853,37 +1066,58 @@ object CalendarContractSyncEngine {
                     prefs.isCategoryCalendarSyncEnabled(currentHabit.category)
 
                 val evId = currentHabit.calendarEventId
-                if (evId != null && evId > 0L && shouldSync) {
-                    val externalInfo = querySingleEventMeta(context, evId)
-                    if (externalInfo != null) {
-                        if (externalInfo.isDeleted) {
-                            currentHabit = currentHabit.copy(calendarEventId = null, lastCalendarSyncAt = System.currentTimeMillis())
-                            habitDao.updateHabit(currentHabit)
-                            continue
-                        }
-                        val extStartMs = externalInfo.startMs
-                        val extHm = if (extStartMs > 0L) hhmmFormat.format(Date(extStartMs)) else null
-                        val localHm = parseHabitReminderHourMinute(currentHabit.reminderTime)?.let { (h, m) ->
-                            String.format(Locale.US, "%02d:%02d", h, m)
-                        }
-                        if (extHm != null && localHm != null && extHm != localHm) {
-                            currentHabit = currentHabit.copy(
-                                reminderTime = extHm,
-                                lastCalendarSyncAt = System.currentTimeMillis()
-                            )
-                            habitDao.updateHabit(currentHabit)
-                            syncedCount++
-                            continue
-                        }
+                val snapshot = if (evId != null && evId > 0L) snapshotsById[evId] else null
+                val externalInfo = if (evId != null && evId > 0L) {
+                    snapshot?.toMeta() ?: querySingleEventMeta(context, evId)
+                } else {
+                    null
+                }
+
+                if (evId != null && evId > 0L && shouldSync && externalInfo != null) {
+                    if (externalInfo.isDeleted) {
+                        currentHabit = currentHabit.copy(calendarEventId = null, lastCalendarSyncAt = System.currentTimeMillis())
+                        habitDao.updateHabit(currentHabit)
+                        continue
+                    }
+                    val extStartMs = externalInfo.startMs
+                    val extHm = if (extStartMs > 0L) hhmmFormat.format(Date(extStartMs)) else null
+                    val localHm = parseHabitReminderHourMinute(currentHabit.reminderTime)?.let { (h, m) ->
+                        String.format(Locale.US, "%02d:%02d", h, m)
+                    }
+                    if (extHm != null && localHm != null && extHm != localHm) {
+                        currentHabit = currentHabit.copy(
+                            reminderTime = extHm,
+                            lastCalendarSyncAt = System.currentTimeMillis()
+                        )
+                        habitDao.updateHabit(currentHabit)
+                        syncedCount++
+                        continue
                     }
                 }
 
-                val needsPushOrCleanup =
+                val needsInitialPushOrCleanup =
                     (shouldSync && (currentHabit.calendarEventId == null || currentHabit.lastCalendarSyncAt == null)) ||
                         (!shouldSync && currentHabit.calendarEventId != null)
 
-                if (needsPushOrCleanup || currentHabit.calendarEventId != null) {
-                    val updated = upsertHabitEventLocked(context, currentHabit, prefs)
+                val needsReconcileUpdate = if (!needsInitialPushOrCleanup && shouldSync && forceReconcile) {
+                    val expectedRrule = buildHabitRecurrenceRule(currentHabit)
+                    val expectedDuration = "PT${resolveHabitDurationMinutes(currentHabit, defaultDurationMinutes)}M"
+                    snapshot == null ||
+                        snapshot.title != currentHabit.title ||
+                        snapshot.rrule != expectedRrule ||
+                        snapshot.duration != expectedDuration
+                } else {
+                    false
+                }
+
+                if (needsInitialPushOrCleanup || needsReconcileUpdate) {
+                    val updated = upsertHabitEventLocked(
+                        context = context,
+                        habit = currentHabit,
+                        prefs = prefs,
+                        requestSyncImmediately = false,
+                        touchedCalendarIds = touchedCalendarIds
+                    )
                     if (updated != currentHabit) {
                         habitDao.updateHabit(updated)
                         syncedCount++
@@ -891,9 +1125,63 @@ object CalendarContractSyncEngine {
                 }
             }
 
+            touchedCalendarIds.forEach { calId ->
+                requestExpeditedCalendarSync(context, calId)
+            }
             prefs.markCalendarSyncedNow()
             syncedCount
         }
+    }
+
+    private fun queryAllCitraEventsSnapshot(context: Context): Map<Long, ExistingEventSnapshot> {
+        val projection = arrayOf(
+            CalendarContract.Events._ID,
+            CalendarContract.Events.TITLE,
+            CalendarContract.Events.DTSTART,
+            CalendarContract.Events.DTEND,
+            CalendarContract.Events.DURATION,
+            CalendarContract.Events.RRULE,
+            CalendarContract.Events.HAS_ALARM,
+            CalendarContract.Events.DELETED,
+            CalendarContract.Events.CALENDAR_ID
+        )
+        val result = HashMap<Long, ExistingEventSnapshot>()
+        try {
+            context.contentResolver.query(
+                CalendarContract.Events.CONTENT_URI,
+                projection,
+                "${CalendarContract.Events.CUSTOM_APP_PACKAGE} = ?",
+                arrayOf(context.packageName),
+                null
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndex(CalendarContract.Events._ID)
+                val titleIdx = cursor.getColumnIndex(CalendarContract.Events.TITLE)
+                val startIdx = cursor.getColumnIndex(CalendarContract.Events.DTSTART)
+                val endIdx = cursor.getColumnIndex(CalendarContract.Events.DTEND)
+                val durationIdx = cursor.getColumnIndex(CalendarContract.Events.DURATION)
+                val rruleIdx = cursor.getColumnIndex(CalendarContract.Events.RRULE)
+                val alarmIdx = cursor.getColumnIndex(CalendarContract.Events.HAS_ALARM)
+                val deletedIdx = cursor.getColumnIndex(CalendarContract.Events.DELETED)
+                val calIdIdx = cursor.getColumnIndex(CalendarContract.Events.CALENDAR_ID)
+
+                while (cursor.moveToNext()) {
+                    val id = if (idIdx >= 0) cursor.getLong(idIdx) else continue
+                    result[id] = ExistingEventSnapshot(
+                        eventId = id,
+                        title = if (titleIdx >= 0) cursor.getString(titleIdx).orEmpty() else "",
+                        startMs = if (startIdx >= 0) cursor.getLong(startIdx) else 0L,
+                        endMs = if (endIdx >= 0) cursor.getLong(endIdx) else 0L,
+                        duration = if (durationIdx >= 0) cursor.getString(durationIdx).orEmpty() else "",
+                        rrule = if (rruleIdx >= 0) cursor.getString(rruleIdx).orEmpty() else "",
+                        hasAlarm = if (alarmIdx >= 0) cursor.getInt(alarmIdx) == 1 else false,
+                        isDeleted = if (deletedIdx >= 0) cursor.getInt(deletedIdx) == 1 else false,
+                        calendarId = if (calIdIdx >= 0) cursor.getLong(calIdIdx) else -1L
+                    )
+                }
+            }
+        } catch (_: Exception) {
+        }
+        return result
     }
 
     private fun querySingleEventMeta(context: Context, eventId: Long): ExistingEventMeta? {

@@ -118,6 +118,60 @@ class CitraLatestFixesVerificationTest {
         assertEquals("5", chosenMangoKey)
         assertTrue(CalendarContractSyncEngine.shouldSyncHabitToCalendar(habit, syncEnabled = true))
         assertFalse(CalendarContractSyncEngine.shouldSyncHabitToCalendar(habit.copy(syncToCalendar = false), syncEnabled = true))
+
+        assertTrue(CalendarContractSyncEngine.shouldRequestExpeditedSyncForAccount("com.google"))
+        assertFalse(CalendarContractSyncEngine.shouldRequestExpeditedSyncForAccount("LOCAL"))
+        assertFalse(CalendarContractSyncEngine.shouldRequestExpeditedSyncForAccount("com.android.local"))
+        assertFalse(CalendarContractSyncEngine.shouldRequestExpeditedSyncForAccount(""))
+        CalendarContractSyncEngine.invalidateCaches()
+    }
+
+    @Test
+    fun `targeted calendar sync meta update preserves concurrent task and habit edits`() = kotlinx.coroutines.runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val db = androidx.room.Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val taskId = db.taskDao().insertTask(
+                Task(
+                    title = "Enviar relatório",
+                    category = "Trabalho",
+                    priority = TaskPriority.ALTA,
+                    isCompleted = false
+                )
+            )
+            // Simulate concurrent user edit completing the task before async calendar sync finishes
+            val editedTask = db.taskDao().getTaskById(taskId)!!.copy(isCompleted = true, title = "Enviar relatório v2")
+            db.taskDao().updateTask(editedTask)
+
+            db.taskDao().updateCalendarSyncMeta(taskId, calendarEventId = 9001L, lastCalendarSyncAt = 1700000999L)
+            val finalTask = db.taskDao().getTaskById(taskId)!!
+            assertTrue(finalTask.isCompleted)
+            assertEquals("Enviar relatório v2", finalTask.title)
+            assertEquals(9001L, finalTask.calendarEventId)
+            assertEquals(1700000999L, finalTask.lastCalendarSyncAt)
+
+            val habitId = db.habitDao().insertHabit(
+                Habit(
+                    title = "Alongar",
+                    category = "Saúde",
+                    reminderTime = "09:00",
+                    currentStreak = 0
+                )
+            )
+            val editedHabit = db.habitDao().getHabitById(habitId)!!.copy(currentStreak = 4, completedDatesCsv = "2026-04-10")
+            db.habitDao().updateHabit(editedHabit)
+
+            db.habitDao().updateCalendarSyncMeta(habitId, calendarEventId = 8002L, lastCalendarSyncAt = 1700000888L)
+            val finalHabit = db.habitDao().getHabitById(habitId)!!
+            assertEquals(4, finalHabit.currentStreak)
+            assertEquals("2026-04-10", finalHabit.completedDatesCsv)
+            assertEquals(8002L, finalHabit.calendarEventId)
+            assertEquals(1700000888L, finalHabit.lastCalendarSyncAt)
+        } finally {
+            db.close()
+        }
     }
 
     @Test
