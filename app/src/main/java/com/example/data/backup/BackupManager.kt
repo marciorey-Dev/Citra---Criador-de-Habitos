@@ -128,6 +128,9 @@ object BackupManager {
                 put("stepValue", h.stepValue)
                 put("autoJournalMode", h.autoJournalMode)
                 put("linkedJournalNoteUuid", h.linkedJournalNoteUuid ?: JSONObject.NULL)
+                put("syncToCalendar", h.syncToCalendar)
+                put("calendarEventId", h.calendarEventId ?: JSONObject.NULL)
+                put("lastCalendarSyncAt", h.lastCalendarSyncAt ?: JSONObject.NULL)
                 put("createdAt", h.createdAt)
             }
             habitsArray.put(obj)
@@ -500,6 +503,9 @@ object BackupManager {
                         stepValue = obj.optInt("stepValue", 1).coerceAtLeast(1),
                         autoJournalMode = obj.optString("autoJournalMode", HabitJournalMode.NONE.id),
                         linkedJournalNoteUuid = if (obj.isNull("linkedJournalNoteUuid")) null else obj.optString("linkedJournalNoteUuid").takeIf { it.isNotBlank() },
+                        syncToCalendar = obj.optBoolean("syncToCalendar", true),
+                        calendarEventId = if (obj.isNull("calendarEventId")) null else obj.optLong("calendarEventId").takeIf { it > 0L },
+                        lastCalendarSyncAt = if (obj.isNull("lastCalendarSyncAt")) null else obj.optLong("lastCalendarSyncAt").takeIf { it > 0L },
                         createdAt = obj.optLong("createdAt", System.currentTimeMillis())
                     )
                 )

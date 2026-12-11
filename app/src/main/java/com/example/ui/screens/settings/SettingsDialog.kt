@@ -695,7 +695,7 @@ fun SettingsScreen(
             item(key = "header_calendar", contentType = "section_header") {
                 SettingsSectionHeader(
                     icon = Icons.Default.EventAvailable,
-                    title = "Tarefas & Google Agenda"
+                    title = "Tarefas, Hábitos & Google Agenda"
                 )
             }
             item(key = "card_calendar", contentType = "settings_card") {
@@ -751,7 +751,7 @@ fun SettingsScreen(
                                 fontSize = 13.5.sp
                             )
                             Text(
-                                text = "Sincronize tarefas com prazo e exiba seus eventos no Citra.",
+                                text = "Sincronize tarefas e hábitos recorrentes e exiba seus eventos no Citra.",
                                 fontSize = 11.5.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -776,8 +776,8 @@ fun SettingsScreen(
                             }
                         } else {
                             SettingsSwitchRow(
-                                title = "Sincronizar tarefas com prazo",
-                                subtitle = "Envia tarefas agendadas para a agenda",
+                                title = "Sincronizar tarefas e hábitos",
+                                subtitle = "Envia tarefas (abóbora) e hábitos (manga) para a agenda",
                                 checked = calendarSyncEnabled,
                                 onCheckedChange = { viewModel.setCalendarSyncEnabled(it) },
                                 switchModifier = Modifier.testTag("settings_calendar_sync_switch")

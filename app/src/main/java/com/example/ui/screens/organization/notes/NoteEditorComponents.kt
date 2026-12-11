@@ -62,6 +62,7 @@ import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.ui.theme.GreenAccent
+import com.example.ui.theme.isAppDarkTheme
 import com.example.util.CodeHighlighter
 import com.example.util.DevicePerformanceHelper
 import com.example.util.InlineMarkdownHelper
@@ -98,6 +99,7 @@ fun VisualBlockItem(
 ) {
     val context = LocalContext.current
     val textColor = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
+    val mutedActionColor = if (isDarkBg) Color.White.copy(alpha = 0.85f) else Color.Gray
     var showLangPicker by remember { mutableStateOf(false) }
     var isImageFullscreen by remember { mutableStateOf(false) }
 
@@ -189,7 +191,7 @@ fun VisualBlockItem(
                 }
 
                 IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover bloco", tint = Color.Gray, modifier = Modifier.size(15.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Remover bloco", tint = mutedActionColor, modifier = Modifier.size(15.dp))
                 }
             }
         }
@@ -378,7 +380,7 @@ fun VisualBlockItem(
                     }
 
                     IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -455,7 +457,7 @@ fun VisualBlockItem(
                 }
 
                 IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -536,7 +538,7 @@ fun VisualBlockItem(
                 }
 
                 IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                 }
             }
         }
@@ -626,7 +628,7 @@ fun VisualBlockItem(
                     }
 
                     IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                     }
                 }
             }
@@ -816,7 +818,7 @@ fun VisualBlockItem(
                                 Icon(
                                     imageVector = Icons.Default.Close,
                                     contentDescription = "Remover",
-                                    tint = Color.Gray,
+                                    tint = mutedActionColor,
                                     modifier = Modifier
                                         .size(15.dp)
                                         .clickable { onDelete() }
@@ -916,7 +918,7 @@ fun VisualBlockItem(
             ) {
                 HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                 IconButton(onClick = onDelete, modifier = Modifier.size(20.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(12.dp))
                 }
             }
         }
@@ -932,12 +934,12 @@ fun VisualBlockItem(
                 Text(
                     text = "Quebra de Página",
                     style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                    color = if (isDarkBg) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                     modifier = Modifier.padding(horizontal = 8.dp)
                 )
                 HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant)
                 IconButton(onClick = onDelete, modifier = Modifier.size(20.dp)) {
-                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(12.dp))
+                    Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(12.dp))
                 }
             }
         }
@@ -992,7 +994,7 @@ fun VisualBlockItem(
                                                 Text(
                                                     "Nome da imagem...",
                                                     fontSize = 12.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                    color = if (isDarkBg) Color.White.copy(alpha = 0.72f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                                 )
                                             }
                                             inner()
@@ -1037,7 +1039,7 @@ fun VisualBlockItem(
                                         text = block.alt.ifBlank { "Imagem" },
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
                                     )
@@ -1045,7 +1047,7 @@ fun VisualBlockItem(
                                     Icon(
                                         Icons.Default.Edit,
                                         contentDescription = "Editar nome da imagem",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                        tint = if (isDarkBg) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                                         modifier = Modifier.size(12.dp)
                                     )
                                 }
@@ -1058,7 +1060,12 @@ fun VisualBlockItem(
                                 onClick = { onReplaceMedia?.invoke() },
                                 modifier = Modifier.size(24.dp)
                             ) {
-                                Icon(Icons.Default.ArrowDownward, contentDescription = "Substituir Imagem", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                Icon(
+                                    Icons.Default.ArrowDownward,
+                                    contentDescription = "Substituir Imagem",
+                                    tint = if (isDarkBg) Color.White else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
 
                             // Fullscreen View button
@@ -1067,7 +1074,12 @@ fun VisualBlockItem(
                                     onClick = { isImageFullscreen = true },
                                     modifier = Modifier.size(24.dp)
                                 ) {
-                                    Icon(Icons.Default.Fullscreen, contentDescription = "Tela Cheia", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                                    Icon(
+                                        Icons.Default.Fullscreen,
+                                        contentDescription = "Tela Cheia",
+                                        tint = if (isDarkBg) Color.White else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
                                 }
                             }
 
@@ -1088,7 +1100,11 @@ fun VisualBlockItem(
                                     Icon(
                                         imageVector = alignIcon,
                                         contentDescription = alignDesc,
-                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = when {
+                                            isDarkBg -> Color.White
+                                            isSelected -> MaterialTheme.colorScheme.primary
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         modifier = Modifier
                                             .padding(horizontal = 5.dp, vertical = 3.dp)
                                             .size(16.dp)
@@ -1097,7 +1113,7 @@ fun VisualBlockItem(
                             }
 
                             IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                                Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                                Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                             }
                         }
                     }
@@ -1336,7 +1352,7 @@ fun VisualBlockItem(
                         }
 
                         IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                         }
                     }
 
@@ -1403,7 +1419,7 @@ fun VisualBlockItem(
                         }
 
                         IconButton(onClick = onDelete, modifier = Modifier.size(24.dp)) {
-                            Icon(Icons.Default.Close, contentDescription = "Remover", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                            Icon(Icons.Default.Close, contentDescription = "Remover", tint = mutedActionColor, modifier = Modifier.size(14.dp))
                         }
                     }
 
@@ -1549,6 +1565,7 @@ private fun AudioBlockPlayer(
         }
     }
 
+    val isDarkAudio = isAppDarkTheme()
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = if (isPlayingThis) accent.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1597,7 +1614,7 @@ private fun AudioBlockPlayer(
                             Icon(
                                 imageVector = Icons.Default.GraphicEq,
                                 contentDescription = null,
-                                tint = accent,
+                                tint = if (isDarkAudio) Color.White else accent,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -1664,7 +1681,7 @@ private fun AudioBlockPlayer(
                                     text = block.title.ifBlank { "Áudio importado" },
                                     style = MaterialTheme.typography.titleSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = if (isDarkAudio) Color.White else MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
@@ -1673,14 +1690,18 @@ private fun AudioBlockPlayer(
                                 Icon(
                                     Icons.Default.Edit,
                                     contentDescription = "Editar título do áudio",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
+                                    tint = if (isDarkAudio) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f),
                                     modifier = Modifier.size(13.dp)
                                 )
                             }
                             Text(
                                 text = if (isPlayingThis) "Reproduzindo agora" else "Áudio na nota",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = if (isPlayingThis) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                color = when {
+                                    isPlayingThis -> accent
+                                    isDarkAudio -> Color.White.copy(alpha = 0.85f)
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                }
                             )
                         }
                     }
@@ -1691,7 +1712,12 @@ private fun AudioBlockPlayer(
                         onClick = { onReplace?.invoke() },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = "Substituir áudio", tint = accent, modifier = Modifier.size(17.dp))
+                        Icon(
+                            Icons.Default.SwapHoriz,
+                            contentDescription = "Substituir áudio",
+                            tint = if (isDarkAudio) Color.White else accent,
+                            modifier = Modifier.size(17.dp)
+                        )
                     }
                     IconButton(
                         onClick = {
@@ -1702,7 +1728,12 @@ private fun AudioBlockPlayer(
                         },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Icon(Icons.Default.Close, contentDescription = "Remover", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.Close,
+                            contentDescription = "Remover",
+                            tint = if (isDarkAudio) Color.White.copy(alpha = 0.88f) else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                 }
             }
@@ -1777,7 +1808,13 @@ private fun AudioBlockPlayer(
                                         .fillMaxWidth(0.72f)
                                         .height((26f * baseH * dynamicScale).coerceIn(5f, 26f).dp)
                                         .background(
-                                            color = if (active) accent else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f),
+                                            color = if (active) {
+                                                accent
+                                            } else if (isDarkAudio) {
+                                                Color.White.copy(alpha = 0.35f)
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.28f)
+                                            },
                                             shape = RoundedCornerShape(3.dp)
                                         )
                                 )
@@ -1795,7 +1832,7 @@ private fun AudioBlockPlayer(
                         Text(
                             text = "${formatTime(currentPosition)} / ${if (duration > 0) formatTime(duration) else "--:--"}",
                             style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (isDarkAudio) Color.White.copy(alpha = 0.88f) else MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
                         Row(
@@ -1817,14 +1854,22 @@ private fun AudioBlockPlayer(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.VolumeUp,
                                         contentDescription = "Ajustar volume",
-                                        tint = if (showVolumeSlider) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                        tint = when {
+                                            isDarkAudio -> Color.White
+                                            showVolumeSlider -> accent
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
                                         text = "${(localVolume * 100).toInt()}%",
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (showVolumeSlider) accent else MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = when {
+                                            isDarkAudio -> Color.White
+                                            showVolumeSlider -> accent
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                 }
                             }
@@ -1845,7 +1890,11 @@ private fun AudioBlockPlayer(
                                 Icon(
                                     imageVector = Icons.Default.Repeat,
                                     contentDescription = "Repetir em loop",
-                                    tint = if (block.isLoop) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = when {
+                                        isDarkAudio -> Color.White
+                                        block.isLoop -> accent
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
                                     modifier = Modifier.padding(5.dp).size(14.dp)
                                 )
                             }
@@ -2044,8 +2093,9 @@ fun ExcelTableEditor(
                 }
 
                 if (onDelete != null) {
+                    val tableDeleteColor = if (isDarkBg) Color.White.copy(alpha = 0.85f) else Color.Gray
                     IconButton(onClick = onDelete, modifier = Modifier.size(20.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Remover Tabela", tint = Color.Gray, modifier = Modifier.size(14.dp))
+                        Icon(Icons.Default.Close, contentDescription = "Remover Tabela", tint = tableDeleteColor, modifier = Modifier.size(14.dp))
                     }
                 }
             }

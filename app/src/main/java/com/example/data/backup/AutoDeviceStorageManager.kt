@@ -105,6 +105,9 @@ object AutoDeviceStorageManager {
                     put("stepValue", h.stepValue)
                     put("autoJournalMode", h.autoJournalMode)
                     put("linkedJournalNoteUuid", h.linkedJournalNoteUuid ?: JSONObject.NULL)
+                    put("syncToCalendar", h.syncToCalendar)
+                    put("calendarEventId", h.calendarEventId ?: JSONObject.NULL)
+                    put("lastCalendarSyncAt", h.lastCalendarSyncAt ?: JSONObject.NULL)
                     put("createdAt", h.createdAt)
                 })
             }
@@ -270,6 +273,9 @@ object AutoDeviceStorageManager {
                         stepValue = o.optInt("stepValue", 1).coerceAtLeast(1),
                         autoJournalMode = o.optString("autoJournalMode", HabitJournalMode.NONE.id),
                         linkedJournalNoteUuid = if (o.isNull("linkedJournalNoteUuid")) null else o.optString("linkedJournalNoteUuid").takeIf { it.isNotBlank() },
+                        syncToCalendar = o.optBoolean("syncToCalendar", true),
+                        calendarEventId = if (o.isNull("calendarEventId")) null else o.optLong("calendarEventId").takeIf { it > 0L },
+                        lastCalendarSyncAt = if (o.isNull("lastCalendarSyncAt")) null else o.optLong("lastCalendarSyncAt").takeIf { it > 0L },
                         createdAt = o.optLong("createdAt", System.currentTimeMillis())
                     ))
                 }

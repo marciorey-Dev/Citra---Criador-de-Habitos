@@ -65,6 +65,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.toArgb
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -1028,10 +1029,15 @@ fun FullScreenNoteEditor(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // Mode selector pill (Edição & Leitura)
+                        // Mode selector pill (Edição & Leitura): theme color bg + crisp white text/icon in light and dark modes
+                        val modePillBg = if (appThemePrimary.luminance() > 0.50f) {
+                            lerp(appThemePrimary, Color.Black, 0.28f)
+                        } else {
+                            appThemePrimary
+                        }
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f),
+                            color = modePillBg,
                             modifier = Modifier
                                 .clip(CircleShape)
                                 .clickable {
@@ -1042,6 +1048,7 @@ fun FullScreenNoteEditor(
                                     }
                                     switchEditorMode(newMode)
                                 }
+                                .testTag("note_editor_mode_pill")
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
@@ -1056,7 +1063,7 @@ fun FullScreenNoteEditor(
                                     },
                                     contentDescription = editorMode.label,
                                     modifier = Modifier.size(16.dp),
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                    tint = Color.White
                                 )
                                 Text(
                                     text = editorMode.label,
@@ -1064,7 +1071,7 @@ fun FullScreenNoteEditor(
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1,
                                     softWrap = false,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    color = Color.White
                                 )
                             }
                         }
@@ -1075,7 +1082,7 @@ fun FullScreenNoteEditor(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,
                             contentDescription = "Voltar e Salvar",
-                            tint = textColor
+                            tint = if (isDarkBg) Color.White else textColor
                         )
                     }
                 },
@@ -1093,7 +1100,11 @@ fun FullScreenNoteEditor(
                                 imageVector = Icons.AutoMirrored.Filled.Undo,
                                 contentDescription = "Desfazer",
                                 modifier = Modifier.size(23.dp),
-                                tint = if (undoStack.isNotEmpty()) primaryColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                tint = when {
+                                    undoStack.isNotEmpty() -> if (isDarkBg) Color.White else primaryColor
+                                    isDarkBg -> Color.White.copy(alpha = 0.4f)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                }
                             )
                         }
 
@@ -1106,7 +1117,11 @@ fun FullScreenNoteEditor(
                                 imageVector = Icons.AutoMirrored.Filled.Redo,
                                 contentDescription = "Refazer",
                                 modifier = Modifier.size(23.dp),
-                                tint = if (redoStack.isNotEmpty()) primaryColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                tint = when {
+                                    redoStack.isNotEmpty() -> if (isDarkBg) Color.White else primaryColor
+                                    isDarkBg -> Color.White.copy(alpha = 0.4f)
+                                    else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                                }
                             )
                         }
 
@@ -1121,7 +1136,7 @@ fun FullScreenNoteEditor(
                                     imageVector = Icons.Default.Palette,
                                     contentDescription = "Cor da Nota",
                                     modifier = Modifier.size(23.dp),
-                                    tint = textColor
+                                    tint = if (isDarkBg) Color.White else textColor
                                 )
                                 if (noteColor != null) {
                                     Box(
@@ -1151,7 +1166,11 @@ fun FullScreenNoteEditor(
                                     imageVector = Icons.Default.Save,
                                     contentDescription = "Salvar",
                                     modifier = Modifier.size(24.dp),
-                                    tint = if (isDirty) primaryColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                    tint = when {
+                                        isDirty -> if (isDarkBg) Color.White else primaryColor
+                                        isDarkBg -> Color.White.copy(alpha = 0.45f)
+                                        else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                                    }
                                 )
                             }
                         }
@@ -1165,7 +1184,7 @@ fun FullScreenNoteEditor(
                                     imageVector = Icons.Default.MoreVert,
                                     contentDescription = "Mais Opções",
                                     modifier = Modifier.size(23.dp),
-                                    tint = textColor
+                                    tint = if (isDarkBg) Color.White else textColor
                                 )
                             }
 
@@ -1699,7 +1718,11 @@ fun FullScreenNoteEditor(
                                 text = annotated,
                                 style = MaterialTheme.typography.bodyMedium.copy(
                                     textDecoration = if (block.isChecked) TextDecoration.LineThrough else null,
-                                    color = if (block.isChecked) Color.Gray else (if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface)
+                                    color = if (block.isChecked) {
+                                        if (isDarkBg) Color.White.copy(alpha = 0.65f) else Color.Gray
+                                    } else {
+                                        if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
+                                    }
                                 ),
                                 modifier = Modifier.weight(1f)
                             )
@@ -1925,7 +1948,7 @@ fun FullScreenNoteEditor(
                                             Text(
                                                 text = annotated,
                                                 style = MaterialTheme.typography.bodySmall.copy(
-                                                    color = if (isDarkBg) Color.LightGray else MaterialTheme.colorScheme.onSurface
+                                                    color = if (isDarkBg) Color.White else MaterialTheme.colorScheme.onSurface
                                                 )
                                             )
                                         }
@@ -1954,7 +1977,7 @@ fun FullScreenNoteEditor(
                             Text(
                                 text = "Quebra de Página",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                color = if (isDarkBg) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
                             )
                             HorizontalDivider(modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                         }
@@ -2040,10 +2063,11 @@ fun FullScreenNoteEditor(
                             val isSelected = category == cat.name
                             Surface(
                                 shape = CircleShape,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                                color = when {
+                                    isSelected && isDarkBg -> primaryColor.copy(alpha = 0.85f)
+                                    isSelected -> MaterialTheme.colorScheme.primaryContainer
+                                    isDarkBg -> Color.White.copy(alpha = 0.14f)
+                                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
                                 },
                                 shadowElevation = if (isSelected) 1.dp else 0.dp,
                                 modifier = Modifier
@@ -2059,16 +2083,20 @@ fun FullScreenNoteEditor(
                                         imageVector = if (isSelected) Icons.Default.Lightbulb else Icons.Default.Label,
                                         contentDescription = null,
                                         modifier = Modifier.size(15.dp),
-                                        tint = if (isSelected) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant
+                                        tint = when {
+                                            isDarkBg -> Color.White
+                                            isSelected -> primaryColor
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        }
                                     )
                                     Text(
                                         text = cat.name,
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.onPrimaryContainer
-                                        } else {
-                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        color = when {
+                                            isDarkBg -> Color.White
+                                            isSelected -> MaterialTheme.colorScheme.onPrimaryContainer
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
                                         }
                                     )
                                 }
@@ -2094,7 +2122,7 @@ fun FullScreenNoteEditor(
                             Icon(
                                 imageVector = Icons.Default.CalendarToday,
                                 contentDescription = null,
-                                tint = primaryColor,
+                                tint = if (isDarkBg) Color.White else primaryColor,
                                 modifier = Modifier.size(14.dp)
                             )
                             Text(
@@ -2117,7 +2145,7 @@ fun FullScreenNoteEditor(
                             Text(
                                 text = "$wordCount palavras • $readMinutes min de leitura",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isDarkBg) Color.White.copy(alpha = 0.88f) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -2814,7 +2842,7 @@ fun FullScreenNoteEditor(
                                 text = "Barra de ferramentas",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (isDark) Color.White else MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.clickable { isToolbarMinimized = false }
                             )
                             Spacer(modifier = Modifier.weight(1f))
@@ -2825,6 +2853,7 @@ fun FullScreenNoteEditor(
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Expandir menu",
+                                    tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -2882,7 +2911,7 @@ fun FullScreenNoteEditor(
                                             imageVector = Icons.Default.KeyboardArrowUp,
                                             contentDescription = "Minimizar",
                                             modifier = Modifier.size(16.dp),
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                            tint = if (isDark) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
 
@@ -2921,7 +2950,11 @@ fun FullScreenNoteEditor(
                                                 Icons.Default.Tune
                                             },
                                             contentDescription = if (showAdvancedToolbar) "Recolher 2º módulo" else "Exibir 2º módulo",
-                                            tint = if (showAdvancedToolbar) primaryColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            tint = when {
+                                                isDark -> Color.White
+                                                showAdvancedToolbar -> primaryColor
+                                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
                                             modifier = Modifier.size(18.dp)
                                         )
                                     }
@@ -4497,6 +4530,7 @@ private fun ObsidianSideBySideImageWidget(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val isDarkImageControls = isAppDarkTheme()
                     listOf(25, 50, 75, 100).forEach { width ->
                         val isSelected = token.widthPercent == width
                         Surface(
@@ -4508,7 +4542,11 @@ private fun ObsidianSideBySideImageWidget(
                                 text = "$width%",
                                 fontSize = 10.sp,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                color = when {
+                                    isDarkImageControls -> Color.White
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
                             )
                         }
@@ -4532,7 +4570,11 @@ private fun ObsidianSideBySideImageWidget(
                             Icon(
                                 imageVector = alignIcon,
                                 contentDescription = alignDesc,
-                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = when {
+                                    isDarkImageControls -> Color.White
+                                    isSelected -> MaterialTheme.colorScheme.primary
+                                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                },
                                 modifier = Modifier
                                     .padding(horizontal = 5.dp, vertical = 3.dp)
                                     .size(16.dp)
@@ -4545,11 +4587,22 @@ private fun ObsidianSideBySideImageWidget(
                     horizontalArrangement = Arrangement.spacedBy(2.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val isDarkImageBtns = isAppDarkTheme()
                     IconButton(onClick = onReplace, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.SwapHoriz, contentDescription = "Substituir Imagem", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.SwapHoriz,
+                            contentDescription = "Substituir Imagem",
+                            tint = if (isDarkImageBtns) Color.White else MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                     IconButton(onClick = onClickFullscreen, modifier = Modifier.size(26.dp)) {
-                        Icon(Icons.Default.Fullscreen, contentDescription = "Tela Cheia", modifier = Modifier.size(16.dp))
+                        Icon(
+                            Icons.Default.Fullscreen,
+                            contentDescription = "Tela Cheia",
+                            tint = if (isDarkImageBtns) Color.White else MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.size(16.dp)
+                        )
                     }
                     IconButton(onClick = onDelete, modifier = Modifier.size(26.dp)) {
                         Icon(Icons.Default.DeleteOutline, contentDescription = "Remover", tint = RedAction, modifier = Modifier.size(16.dp))
@@ -4628,17 +4681,22 @@ private fun ObsidianSideBySideImageWidget(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    val isDarkCaption = isAppDarkTheme()
                     Icon(
                         imageVector = Icons.Default.Edit,
                         contentDescription = "Editar nome da imagem",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        tint = if (isDarkCaption) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
                         modifier = Modifier.size(12.dp)
                     )
                     Text(
                         text = token.titleOrAlt.ifBlank { "Adicionar nome / legenda da imagem..." },
                         fontSize = 11.sp,
                         fontWeight = if (token.titleOrAlt.isNotBlank()) FontWeight.Medium else FontWeight.Normal,
-                        color = if (token.titleOrAlt.isNotBlank()) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        color = when {
+                            isDarkCaption -> Color.White.copy(alpha = if (token.titleOrAlt.isNotBlank()) 1f else 0.82f)
+                            token.titleOrAlt.isNotBlank() -> MaterialTheme.colorScheme.onSurface
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -4755,14 +4813,25 @@ private fun ToolbarToolButton(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     onClick: () -> Unit
 ) {
+    val isDark = isAppDarkTheme()
     TextButton(
         onClick = onClick,
         contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
         shape = RoundedCornerShape(10.dp)
     ) {
-        Icon(icon, contentDescription = null, modifier = Modifier.size(15.dp), tint = MaterialTheme.colorScheme.primary)
+        Icon(
+            icon,
+            contentDescription = null,
+            modifier = Modifier.size(15.dp),
+            tint = if (isDark) Color.White else MaterialTheme.colorScheme.primary
+        )
         Spacer(modifier = Modifier.width(3.dp))
-        Text(label, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+        Text(
+            label,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+        )
     }
 }
 

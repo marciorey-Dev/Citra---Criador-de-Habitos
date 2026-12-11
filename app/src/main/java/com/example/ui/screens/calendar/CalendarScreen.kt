@@ -802,7 +802,7 @@ fun CalendarScreen(
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                                 Text(
-                                    text = "Sincronize tarefas do Citra e veja seus eventos da agenda aqui.",
+                                    text = "Sincronize tarefas (abóbora) e hábitos (manga) do Citra e veja seus eventos da agenda aqui.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )

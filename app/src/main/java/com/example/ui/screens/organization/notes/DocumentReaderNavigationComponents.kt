@@ -280,6 +280,7 @@ fun DocumentPagesAndHeadingsMenus(
 ) {
     var showPagesMenu by remember { mutableStateOf(false) }
     var showTitlesMenu by remember { mutableStateOf(false) }
+    val isDarkMenu = isAppDarkTheme()
 
     Row(
         modifier = modifier,
@@ -290,10 +291,11 @@ fun DocumentPagesAndHeadingsMenus(
         Box {
             Surface(
                 shape = CircleShape,
-                color = if (showPagesMenu) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                color = when {
+                    showPagesMenu && isDarkMenu -> MaterialTheme.colorScheme.primary
+                    showPagesMenu -> MaterialTheme.colorScheme.primaryContainer
+                    isDarkMenu -> Color.White.copy(alpha = 0.14f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 },
                 modifier = Modifier
                     .clip(CircleShape)
@@ -311,21 +313,33 @@ fun DocumentPagesAndHeadingsMenus(
                     Icon(
                         imageVector = Icons.Default.AutoStories,
                         contentDescription = "Selecionar página",
-                        tint = if (showPagesMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            isDarkMenu -> Color.White
+                            showPagesMenu -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = "Páginas",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (showPagesMenu) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isDarkMenu -> Color.White
+                            showPagesMenu -> MaterialTheme.colorScheme.onPrimaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         softWrap = false
                     )
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = null,
-                        tint = if (showPagesMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            isDarkMenu -> Color.White
+                            showPagesMenu -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(13.dp)
                     )
                 }
@@ -411,7 +425,7 @@ fun DocumentPagesAndHeadingsMenus(
                                     Text(
                                         text = pageItem.subtitle,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isDarkMenu) Color.White.copy(alpha = 0.8f) else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -436,10 +450,11 @@ fun DocumentPagesAndHeadingsMenus(
         Box {
             Surface(
                 shape = CircleShape,
-                color = if (showTitlesMenu) {
-                    MaterialTheme.colorScheme.primaryContainer
-                } else {
-                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                color = when {
+                    showTitlesMenu && isDarkMenu -> MaterialTheme.colorScheme.primary
+                    showTitlesMenu -> MaterialTheme.colorScheme.primaryContainer
+                    isDarkMenu -> Color.White.copy(alpha = 0.14f)
+                    else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 },
                 modifier = Modifier
                     .clip(CircleShape)
@@ -457,21 +472,33 @@ fun DocumentPagesAndHeadingsMenus(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Toc,
                         contentDescription = "Títulos e capítulos",
-                        tint = if (showTitlesMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            isDarkMenu -> Color.White
+                            showTitlesMenu -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(14.dp)
                     )
                     Text(
                         text = "Títulos",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = if (showTitlesMenu) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isDarkMenu -> Color.White
+                            showTitlesMenu -> MaterialTheme.colorScheme.onPrimaryContainer
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         softWrap = false
                     )
                     Icon(
                         imageVector = Icons.Default.KeyboardArrowDown,
                         contentDescription = null,
-                        tint = if (showTitlesMenu) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = when {
+                            isDarkMenu -> Color.White
+                            showTitlesMenu -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         modifier = Modifier.size(13.dp)
                     )
                 }
@@ -527,7 +554,7 @@ fun DocumentPagesAndHeadingsMenus(
                             Text(
                                 text = "Identificando capítulos e títulos...",
                                 style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                color = if (isDarkMenu) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                     }
@@ -535,7 +562,7 @@ fun DocumentPagesAndHeadingsMenus(
                         Text(
                             text = "Nenhum título ou capítulo detectado neste documento.",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = if (isDarkMenu) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .width(268.dp)
                                 .padding(horizontal = 16.dp, vertical = 14.dp)
@@ -543,7 +570,6 @@ fun DocumentPagesAndHeadingsMenus(
                     }
                     else -> {
                         val menuListHeight = (headings.size * 62).coerceIn(68, 330).dp
-                        val isDarkMenu = isAppDarkTheme()
                         val activeRowBg = highContrastActiveContainerColor(
                             primary = MaterialTheme.colorScheme.primary,
                             primaryContainer = MaterialTheme.colorScheme.primaryContainer,
@@ -587,10 +613,10 @@ fun DocumentPagesAndHeadingsMenus(
                                         modifier = Modifier
                                             .size(if (heading.level <= 1) 7.dp else 5.dp)
                                             .background(
-                                                color = if (isActive) {
-                                                    Color.White
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                                                color = when {
+                                                    isActive -> Color.White
+                                                    isDarkMenu -> Color.White.copy(alpha = 0.7f)
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
                                                 },
                                                 shape = CircleShape
                                             )
@@ -599,7 +625,7 @@ fun DocumentPagesAndHeadingsMenus(
                                         text = heading.title,
                                         style = MaterialTheme.typography.bodySmall,
                                         fontWeight = if (isActive || heading.level == 1) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isActive) {
+                                        color = if (isActive || isDarkMenu) {
                                             Color.White
                                         } else {
                                             MaterialTheme.colorScheme.onSurface
@@ -610,17 +636,17 @@ fun DocumentPagesAndHeadingsMenus(
                                     )
                                     Surface(
                                         shape = CircleShape,
-                                        color = if (isActive) {
-                                            Color.White.copy(alpha = 0.22f)
-                                        } else {
-                                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                        color = when {
+                                            isActive -> Color.White.copy(alpha = 0.22f)
+                                            isDarkMenu -> Color.White.copy(alpha = 0.14f)
+                                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                                         }
                                     ) {
                                         Text(
                                             text = "Pág. ${heading.pageIndex + 1}",
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
-                                            color = if (isActive) {
+                                            color = if (isActive || isDarkMenu) {
                                                 Color.White
                                             } else {
                                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -770,7 +796,10 @@ fun DocumentQuickNavRail(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.86f),
                 tonalElevation = 4.dp,
                 shadowElevation = 4.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                border = BorderStroke(
+                    1.dp,
+                    if (isDarkTheme) Color.White.copy(alpha = 0.35f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+                ),
                 modifier = Modifier
                     .defaultMinSize(minWidth = 44.dp, minHeight = 32.dp)
                     .onSizeChanged { collapsedBadgeHeightPx = it.height }
@@ -784,7 +813,7 @@ fun DocumentQuickNavRail(
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.Toc,
                         contentDescription = "Abrir indicador de páginas e tópicos",
-                        tint = MaterialTheme.colorScheme.primary,
+                        tint = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(13.dp)
                     )
                     Text(
@@ -792,7 +821,7 @@ fun DocumentQuickNavRail(
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         softWrap = false,
                         modifier = Modifier.testTag("quick_nav_collapsed_label")
@@ -845,7 +874,7 @@ fun DocumentQuickNavRail(
                                     ?: if (headings.isNotEmpty()) "Tópicos (${headings.size})" else "Navegação",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.primary,
+                                color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.primary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -853,13 +882,13 @@ fun DocumentQuickNavRail(
                                 text = "${(effectiveFraction * 100).roundToInt()}% concluído",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
+                                color = if (isDarkTheme) Color.White.copy(alpha = 0.85f) else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
                             )
                         }
                         Surface(
                             onClick = { isExpanded = false },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                            color = if (isDarkTheme) Color.White.copy(alpha = 0.16f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
                             modifier = Modifier
                                 .defaultMinSize(minWidth = 34.dp, minHeight = 32.dp)
                                 .testTag("quick_nav_collapse_btn")
@@ -874,12 +903,12 @@ fun DocumentQuickNavRail(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 10.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = "Recolher indicador",
-                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    tint = if (isDarkTheme) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
@@ -930,10 +959,10 @@ fun DocumentQuickNavRail(
                                         modifier = Modifier
                                             .size(if (isActiveTitle) 6.dp else 4.dp)
                                             .background(
-                                                color = if (isActiveTitle) {
-                                                    Color.White
-                                                } else {
-                                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                                                color = when {
+                                                    isActiveTitle -> Color.White
+                                                    isDarkTheme -> Color.White.copy(alpha = 0.75f)
+                                                    else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                                                 },
                                                 shape = CircleShape
                                             )
@@ -943,7 +972,7 @@ fun DocumentQuickNavRail(
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = if (isActiveTitle) 12.sp else 11.sp,
                                         fontWeight = if (isActiveTitle) FontWeight.Bold else FontWeight.Medium,
-                                        color = if (isActiveTitle) {
+                                        color = if (isActiveTitle || isDarkTheme) {
                                             Color.White
                                         } else {
                                             MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f)

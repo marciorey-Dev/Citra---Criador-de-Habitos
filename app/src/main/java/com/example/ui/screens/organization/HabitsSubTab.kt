@@ -50,6 +50,7 @@ import com.example.data.model.Note
 import com.example.data.model.calculateWeeklyStreak
 import com.example.data.model.getFrequencyLabel
 import com.example.data.model.getVariantTargetSummary
+import com.example.data.model.isScheduledForDate
 import com.example.data.model.resolvedJournalMode
 import com.example.data.model.resolvedVariant
 import com.example.ui.MainViewModel
@@ -59,6 +60,45 @@ import com.example.ui.tutorial.tutorialTarget
 import com.example.util.SoundEffectsManager
 import java.text.SimpleDateFormat
 import java.util.*
+
+internal enum class HabitDayVisualState {
+    COMPLETED,
+    PENDING_TODAY,
+    MISSED_PAST,
+    NEUTRAL
+}
+
+internal fun resolveHabitDayVisualState(
+    habit: Habit,
+    dateStr: String,
+    todayStr: String,
+    isCompleted: Boolean,
+    isRelapsedToday: Boolean = false
+): HabitDayVisualState {
+    if (isCompleted) return HabitDayVisualState.COMPLETED
+    val isToday = dateStr == todayStr
+    if (isToday) {
+        return if (isRelapsedToday) HabitDayVisualState.MISSED_PAST else HabitDayVisualState.PENDING_TODAY
+    }
+    if (dateStr < todayStr) {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.US)
+        val createdDateStr = if (habit.createdAt > 0L) sdf.format(Date(habit.createdAt)) else ""
+        if (createdDateStr.isNotBlank() && dateStr < createdDateStr) {
+            return HabitDayVisualState.NEUTRAL
+        }
+        val dayCal = Calendar.getInstance().apply {
+            try {
+                time = sdf.parse(dateStr) ?: Date()
+            } catch (_: Exception) {}
+        }
+        return if (habit.isScheduledForDate(dateStr, dayCal)) {
+            HabitDayVisualState.MISSED_PAST
+        } else {
+            HabitDayVisualState.NEUTRAL
+        }
+    }
+    return HabitDayVisualState.NEUTRAL
+}
 
 @Composable
 private fun habitCategoryIconFor(category: String): ImageVector {
@@ -323,7 +363,8 @@ fun HabitsSubTab(
         AddHabitDialog(
             categories = categories,
             onDismiss = { showAddDialog = false },
-            onConfirm = { title, category, emoji, time, leadMinutes, frequency, soundUri, loop, variant, target, unit, step, journalMode ->
+            onConfirm = { _, _, _, _, _, _, _, _, _, _, _, _, _ -> },
+            onConfirmWithSync = { title, category, emoji, time, leadMinutes, frequency, soundUri, loop, variant, target, unit, step, journalMode, syncToCalendar ->
                 viewModel.addHabit(
                     title = title,
                     category = category,
@@ -337,7 +378,8 @@ fun HabitsSubTab(
                     targetValue = target,
                     unit = unit,
                     stepValue = step,
-                    autoJournalMode = journalMode
+                    autoJournalMode = journalMode,
+                    syncToCalendar = syncToCalendar
                 )
                 showAddDialog = false
             }
@@ -461,7 +503,7 @@ fun HabitItemCard(
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
                     modifier = Modifier.weight(1f)
                 ) {
                     Surface(
@@ -470,10 +512,11 @@ fun HabitItemCard(
                             MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
                         } else {
                             Color(0xFFE8F6EB)
-                        }
+                        },
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
@@ -501,7 +544,7 @@ fun HabitItemCard(
                             color = if (isDark) DarkSurfaceContainerHigh else Color(0xFFF3EFE8)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(3.dp)
                             ) {
@@ -516,7 +559,8 @@ fun HabitItemCard(
                                     style = MaterialTheme.typography.labelSmall,
                                     fontSize = 10.5.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 1
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -558,24 +602,34 @@ fun HabitItemCard(
                         color = statusBg
                     ) {
                         Row(
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(6.dp)
-                                    .background(statusDot as Color, CircleShape)
+                                    .background(statusDot, CircleShape)
                             )
                             Text(
-                                text = statusText as String,
+                                text = statusText,
                                 style = MaterialTheme.typography.labelSmall,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = statusFg as Color,
-                                maxLines = 1
+                                color = statusFg,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
+                    }
+
+                    if (habit.calendarEventId != null && habit.syncToCalendar) {
+                        Icon(
+                            imageVector = Icons.Default.EventAvailable,
+                            contentDescription = "Sincronizado com Google Agenda",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
                     }
                 }
 
@@ -1032,18 +1086,29 @@ fun HabitItemCard(
                     weekDays.forEach { (label, dateStr) ->
                         val isCompleted = completedSet.contains(dateStr)
                         val isToday = dateStr == todaySdf
-                        val isPast = dateStr < todaySdf
+                        val dayState = resolveHabitDayVisualState(
+                            habit = habit,
+                            dateStr = dateStr,
+                            todayStr = todaySdf,
+                            isCompleted = isCompleted,
+                            isRelapsedToday = isToday && isRelapsedToday
+                        )
 
-                        val pillBg = when {
-                            isCompleted -> if (isDark) MaterialTheme.colorScheme.secondary else Color(0xFFB4380A)
-                            isToday -> MaterialTheme.colorScheme.primary
-                            isPast -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFEDE8E1)
-                            else -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFF3EFEA)
+                        val pillBg = when (dayState) {
+                            HabitDayVisualState.COMPLETED -> MaterialTheme.colorScheme.secondary
+                            HabitDayVisualState.PENDING_TODAY -> MaterialTheme.colorScheme.primary
+                            HabitDayVisualState.MISSED_PAST -> RedAction
+                            HabitDayVisualState.NEUTRAL -> if (isDark) DarkSurfaceContainerHigh else Color(0xFFF3EFEA)
                         }
-                        val pillFg = when {
-                            isCompleted || isToday -> Color.White
-                            isPast -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        val pillFg = when (dayState) {
+                            HabitDayVisualState.COMPLETED,
+                            HabitDayVisualState.PENDING_TODAY,
+                            HabitDayVisualState.MISSED_PAST -> Color.White
+                            HabitDayVisualState.NEUTRAL -> if (dateStr < todaySdf) {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
                         }
 
                         Surface(
@@ -1055,7 +1120,7 @@ fun HabitItemCard(
                                 Text(
                                     text = label,
                                     fontSize = 10.5.sp,
-                                    fontWeight = if (isToday || isCompleted) FontWeight.Bold else FontWeight.SemiBold,
+                                    fontWeight = if (dayState != HabitDayVisualState.NEUTRAL) FontWeight.Bold else FontWeight.SemiBold,
                                     color = pillFg
                                 )
                             }
@@ -1095,7 +1160,23 @@ fun AddHabitDialog(
         unit: String,
         stepValue: Int,
         autoJournalMode: String
-    ) -> Unit
+    ) -> Unit,
+    onConfirmWithSync: ((
+        title: String,
+        category: String,
+        iconEmoji: String,
+        reminderTime: String,
+        reminderLeadMinutes: Int,
+        frequencyDays: String,
+        customSoundUri: String,
+        loopAlarm: Boolean,
+        habitVariant: String,
+        targetValue: Int,
+        unit: String,
+        stepValue: Int,
+        autoJournalMode: String,
+        syncToCalendar: Boolean
+    ) -> Unit)? = null
 ) {
     val context = LocalContext.current
     var title by remember { mutableStateOf("") }
@@ -1113,6 +1194,7 @@ fun AddHabitDialog(
     var unitText by remember { mutableStateOf("ml") }
     var stepValueText by remember { mutableStateOf("250") }
     var autoJournalMode by remember { mutableStateOf(HabitJournalMode.NONE) }
+    var syncToCalendar by remember { mutableStateOf(true) }
     var showMoreDetails by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -1565,6 +1647,45 @@ fun AddHabitDialog(
                                 }
                             }
 
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Sincronizar com Google Agenda",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = "Envia este hábito recorrente para a agenda (cor manga)",
+                                            fontSize = 11.sp,
+                                            color = subTextColor
+                                        )
+                                    }
+                                    Switch(
+                                        checked = syncToCalendar,
+                                        onCheckedChange = { syncToCalendar = it },
+                                        modifier = Modifier.testTag("add_habit_calendar_sync"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = orangeCta
+                                        )
+                                    )
+                                }
+                            }
+
                             if ((reminderEnabled && reminderTime.isNotBlank()) || loopAlarm) {
                                 com.example.ui.components.AlarmHealthWarningBanner(
                                     requireFullScreenCheck = false
@@ -1610,21 +1731,40 @@ fun AddHabitDialog(
                                     val resolvedStep = if (selectedVariant == HabitVariant.NUMERIC) {
                                         (stepValueText.toIntOrNull() ?: 1).coerceAtLeast(1)
                                     } else 1
-                                    onConfirm(
-                                        title.trim(),
-                                        category,
-                                        selectedEmoji,
-                                        if (reminderEnabled) reminderTime else "",
-                                        reminderLeadMinutes,
-                                        frequencyDays,
-                                        customSoundUri,
-                                        loopAlarm,
-                                        selectedVariant.id,
-                                        resolvedTarget,
-                                        if (selectedVariant == HabitVariant.NUMERIC) unitText.trim() else "",
-                                        resolvedStep,
-                                        autoJournalMode.id
-                                    )
+                                    if (onConfirmWithSync != null) {
+                                        onConfirmWithSync(
+                                            title.trim(),
+                                            category,
+                                            selectedEmoji,
+                                            if (reminderEnabled) reminderTime else "",
+                                            reminderLeadMinutes,
+                                            frequencyDays,
+                                            customSoundUri,
+                                            loopAlarm,
+                                            selectedVariant.id,
+                                            resolvedTarget,
+                                            if (selectedVariant == HabitVariant.NUMERIC) unitText.trim() else "",
+                                            resolvedStep,
+                                            autoJournalMode.id,
+                                            syncToCalendar
+                                        )
+                                    } else {
+                                        onConfirm(
+                                            title.trim(),
+                                            category,
+                                            selectedEmoji,
+                                            if (reminderEnabled) reminderTime else "",
+                                            reminderLeadMinutes,
+                                            frequencyDays,
+                                            customSoundUri,
+                                            loopAlarm,
+                                            selectedVariant.id,
+                                            resolvedTarget,
+                                            if (selectedVariant == HabitVariant.NUMERIC) unitText.trim() else "",
+                                            resolvedStep,
+                                            autoJournalMode.id
+                                        )
+                                    }
                                 }
                             },
                             enabled = title.isNotBlank(),
@@ -1679,6 +1819,7 @@ fun EditHabitDialog(
     var unitText by remember { mutableStateOf(habit.unit) }
     var stepValueText by remember { mutableStateOf(habit.stepValue.coerceAtLeast(1).toString()) }
     var autoJournalMode by remember { mutableStateOf(habit.resolvedJournalMode) }
+    var syncToCalendar by remember { mutableStateOf(habit.syncToCalendar) }
     var showMoreDetails by remember { mutableStateOf(false) }
 
     DisposableEffect(Unit) {
@@ -2142,6 +2283,49 @@ fun EditHabitDialog(
                                 }
                             }
 
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = cardBg,
+                                border = BorderStroke(1.dp, cardBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Sincronizar com Google Agenda",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = textColor
+                                        )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Text(
+                                            text = if (habit.calendarEventId != null) {
+                                                "Vinculado ao evento recorrente na agenda (cor manga)"
+                                            } else {
+                                                "Envia este hábito recorrente para a agenda (cor manga)"
+                                            },
+                                            fontSize = 11.sp,
+                                            color = subTextColor
+                                        )
+                                    }
+                                    Switch(
+                                        checked = syncToCalendar,
+                                        onCheckedChange = { syncToCalendar = it },
+                                        modifier = Modifier.testTag("edit_habit_calendar_sync"),
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = orangeCta
+                                        )
+                                    )
+                                }
+                            }
+
                             if ((reminderEnabled && reminderTime.isNotBlank()) || loopAlarm) {
                                 com.example.ui.components.AlarmHealthWarningBanner(
                                     requireFullScreenCheck = false
@@ -2201,7 +2385,8 @@ fun EditHabitDialog(
                                             targetValue = resolvedTarget,
                                             unit = if (selectedVariant == HabitVariant.NUMERIC) unitText.trim() else "",
                                             stepValue = resolvedStep,
-                                            autoJournalMode = autoJournalMode.id
+                                            autoJournalMode = autoJournalMode.id,
+                                            syncToCalendar = syncToCalendar
                                         )
                                     )
                                 }

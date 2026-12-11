@@ -48,6 +48,9 @@ data class Habit(
     val stepValue: Int = 1,
     val autoJournalMode: String = HabitJournalMode.NONE.id,
     val linkedJournalNoteUuid: String? = null,
+    val syncToCalendar: Boolean = true,
+    val calendarEventId: Long? = null,
+    val lastCalendarSyncAt: Long? = null,
     val createdAt: Long = System.currentTimeMillis()
 )
 

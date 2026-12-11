@@ -101,16 +101,28 @@ class CitraRepository(
 
     suspend fun insertHabit(habit: Habit): Long {
         val id = habitDao.insertHabit(habit)
+        val inserted = habit.copy(id = id)
+        val synced = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, inserted, preferencesManager)
+        if (synced != inserted) {
+            habitDao.updateHabit(synced)
+        }
         NextAlarmScheduler.scheduleNextAlarm(context)
         return id
     }
 
     suspend fun updateHabit(habit: Habit) {
         habitDao.updateHabit(habit)
+        val synced = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, habit, preferencesManager)
+        if (synced != habit) {
+            habitDao.updateHabit(synced)
+        }
         NextAlarmScheduler.scheduleNextAlarm(context)
     }
 
     suspend fun deleteHabit(habit: Habit) {
+        if (habit.calendarEventId != null) {
+            com.example.calendar.CalendarContractSyncEngine.deleteHabitEvent(context, habit.calendarEventId, habit.title)
+        }
         habitDao.deleteHabit(habit)
         habitLogDao.deleteLogsForHabit(habit.id)
         NextAlarmScheduler.scheduleNextAlarm(context)
@@ -147,7 +159,8 @@ class CitraRepository(
                 currentStreak = newConsecutive,
                 completedDatesCsv = completedDates.joinToString(",")
             )
-            habitDao.updateHabit(updatedHabit)
+            val syncedHabit = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, updatedHabit, preferencesManager)
+            habitDao.updateHabit(syncedHabit)
             val existingLog = habitLogDao.getLog(habit.id, resolvedDateStr)
             val log = (existingLog ?: HabitLog(habitId = habit.id, dateStr = resolvedDateStr)).copy(
                 progressValue = 0,
@@ -159,7 +172,7 @@ class CitraRepository(
                 com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
                     database = database,
                     context = context,
-                    habit = updatedHabit,
+                    habit = syncedHabit,
                     log = log
                 )
             }
@@ -180,7 +193,8 @@ class CitraRepository(
                 lastCompletedDate = resolvedDateStr,
                 completedDatesCsv = completedDates.joinToString(",")
             )
-            habitDao.updateHabit(updatedHabit)
+            val syncedHabit = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, updatedHabit, preferencesManager)
+            habitDao.updateHabit(syncedHabit)
             val existingLog = habitLogDao.getLog(habit.id, resolvedDateStr)
             val log = (existingLog ?: HabitLog(habitId = habit.id, dateStr = resolvedDateStr)).copy(
                 progressValue = habit.targetValue.coerceAtLeast(1),
@@ -244,7 +258,9 @@ class CitraRepository(
                 lastCompletedDate = dateStr,
                 completedDatesCsv = completedDates.joinToString(",")
             )
-            habitDao.updateHabit(updatedHabit)
+            val syncedHabit = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, updatedHabit, preferencesManager)
+            updatedHabit = syncedHabit
+            habitDao.updateHabit(syncedHabit)
             checkHabitAchievements(streak)
         } else if (!isNowDone && wasDone) {
             completedDates.remove(dateStr)
@@ -254,7 +270,9 @@ class CitraRepository(
                 currentStreak = streak,
                 completedDatesCsv = completedDates.joinToString(",")
             )
-            habitDao.updateHabit(updatedHabit)
+            val syncedHabit = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, updatedHabit, preferencesManager)
+            updatedHabit = syncedHabit
+            habitDao.updateHabit(syncedHabit)
         }
 
         if (updatedHabit.resolvedJournalMode != HabitJournalMode.NONE) {
@@ -307,7 +325,9 @@ class CitraRepository(
                 lastCompletedDate = dateStr,
                 completedDatesCsv = completedDates.joinToString(",")
             )
-            habitDao.updateHabit(updatedHabit)
+            val syncedHabit = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, updatedHabit, preferencesManager)
+            updatedHabit = syncedHabit
+            habitDao.updateHabit(syncedHabit)
             checkHabitAchievements(streak)
         }
 
@@ -365,7 +385,8 @@ class CitraRepository(
                 completedDatesCsv = completedDates.joinToString(",")
             )
         }
-        habitDao.updateHabit(updatedHabit)
+        val syncedHabit = com.example.calendar.CalendarContractSyncEngine.upsertHabitEvent(context, updatedHabit, preferencesManager)
+        habitDao.updateHabit(syncedHabit)
 
         if (updatedHabit.resolvedJournalMode != HabitJournalMode.NONE) {
             com.example.util.HabitJournalNoteEngine.recordHabitProgressInNote(
@@ -669,6 +690,12 @@ class CitraRepository(
     }
 
     suspend fun deleteAllHabits() {
+        val current = habitDao.getAllHabitsSync()
+        current.forEach { h ->
+            if (h.calendarEventId != null) {
+                com.example.calendar.CalendarContractSyncEngine.deleteHabitEvent(context, h.calendarEventId, h.title)
+            }
+        }
         habitDao.deleteAllHabits()
         habitLogDao.deleteAllLogs()
     }
@@ -679,8 +706,7 @@ class CitraRepository(
 
     suspend fun resetAllData() {
         deleteAllTasks()
-        habitDao.deleteAllHabits()
-        habitLogDao.deleteAllLogs()
+        deleteAllHabits()
         noteDao.deleteAllNotes()
         focusSessionDao.deleteAllSessions()
         withContext(Dispatchers.IO) {

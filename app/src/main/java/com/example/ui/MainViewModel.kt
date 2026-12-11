@@ -2507,7 +2507,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         targetValue: Int = 1,
         unit: String = "",
         stepValue: Int = 1,
-        autoJournalMode: String = HabitJournalMode.NONE.id
+        autoJournalMode: String = HabitJournalMode.NONE.id,
+        syncToCalendar: Boolean = true
     ) {
         viewModelScope.launch {
             repository.insertHabit(
@@ -2524,10 +2525,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     targetValue = targetValue.coerceAtLeast(1),
                     unit = unit.trim(),
                     stepValue = stepValue.coerceAtLeast(1),
-                    autoJournalMode = autoJournalMode
+                    autoJournalMode = autoJournalMode,
+                    syncToCalendar = syncToCalendar
                 )
             )
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
+            refreshExternalCalendarEvents()
             val msg = if (reminderTime.isNotBlank()) {
                 "Hábito '$title' adicionado (lembrete às $reminderTime)!"
             } else {
@@ -2541,6 +2544,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             repository.updateHabit(habit)
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
+            refreshExternalCalendarEvents()
             _userMessage.emit("Hábito atualizado!")
         }
     }
@@ -2618,6 +2622,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             com.example.notifications.NotificationHelper.cancelHabitReminder(getApplication(), habit.id)
             com.example.notifications.NextAlarmScheduler.scheduleNextAlarm(getApplication())
             com.example.widget.CitraWidgetHelper.updateAllWidgets(getApplication())
+            if (habit.calendarEventId != null || habit.syncToCalendar) {
+                com.example.calendar.CalendarContractSyncEngine.deleteHabitEvent(
+                    context = getApplication(),
+                    calendarEventId = habit.calendarEventId,
+                    fallbackTitle = habit.title
+                )
+                refreshExternalCalendarEvents()
+            }
             if (_pomodoroState.value.linkedHabit?.id == habit.id) {
                 _pomodoroState.update { it.copy(linkedHabit = null) }
             }
@@ -3081,7 +3093,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (hiddenCount <= 0) return@launch
             com.example.data.backup.EmptyTrashWorker.enqueue(ctx)
             com.example.widget.CitraWidgetHelper.updateAllWidgets(ctx)
-            _userMessage.emit("Lixeira esvaziada ($hiddenCount ${if (hiddenCount == 1) "item removido" else "itens removidos"}). Limpeza em segundo plano.")
+            _userMessage.emit("Lixeira esvaziada ($hiddenCount ${if (hiddenCount == 1) "item removido" else "itens removidos"}).")
         }
     }
 
@@ -3240,7 +3252,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             cal.set(Calendar.MINUTE, 59)
             val endMs = cal.timeInMillis
 
-            val trackedIds = database.taskDao().getAllTasksSync().mapNotNull { it.calendarEventId }.toSet()
+            val trackedTaskIds = database.taskDao().getAllTasksSync().mapNotNull { it.calendarEventId }
+            val trackedHabitIds = database.habitDao().getAllHabitsSync().mapNotNull { it.calendarEventId }
+            val trackedIds = (trackedTaskIds + trackedHabitIds).toSet()
             val events = com.example.calendar.CalendarContractSyncEngine.queryExternalEvents(
                 context = ctx,
                 startMs = startMs,

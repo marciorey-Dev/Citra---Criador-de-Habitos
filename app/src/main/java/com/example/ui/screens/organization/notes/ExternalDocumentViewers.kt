@@ -375,6 +375,9 @@ private fun ExternalDocumentReaderHeader(
     secondaryControls: @Composable RowScope.() -> Unit
 ) {
     var showMoreMenu by remember { mutableStateOf(false) }
+    val isDark = isAppDarkTheme()
+    val headerFg = if (isDark) Color.White else MaterialTheme.colorScheme.onSurface
+    val chipBg = if (isDark) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
 
     Surface(
         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -403,7 +406,8 @@ private fun ExternalDocumentReaderHeader(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Voltar"
+                        contentDescription = "Voltar",
+                        tint = headerFg
                     )
                 }
 
@@ -415,6 +419,7 @@ private fun ExternalDocumentReaderHeader(
                         text = title.ifBlank { "Documento" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
+                        color = headerFg,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -425,14 +430,14 @@ private fun ExternalDocumentReaderHeader(
                         if (badgeLabel.isNotBlank()) {
                             Surface(
                                 shape = CircleShape,
-                                color = badgeColor.copy(alpha = 0.14f),
+                                color = badgeColor.copy(alpha = 0.18f),
                                 modifier = Modifier.testTag(badgeTestTag)
                             ) {
                                 Text(
                                     text = badgeLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = badgeColor,
+                                    color = if (isDark) Color.White else badgeColor,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
@@ -441,7 +446,7 @@ private fun ExternalDocumentReaderHeader(
                         if (!isTransientMode) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f),
+                                color = chipBg,
                                 modifier = Modifier
                                     .clip(CircleShape)
                                     .clickable(onClick = onCategoryClick)
@@ -455,14 +460,14 @@ private fun ExternalDocumentReaderHeader(
                                     Icon(
                                         imageVector = Icons.Default.Label,
                                         contentDescription = "Alterar categoria",
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = if (isDark) Color.White else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(12.dp)
                                     )
                                     Text(
                                         text = category.ifBlank { "Geral" },
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        color = if (isDark) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -511,7 +516,8 @@ private fun ExternalDocumentReaderHeader(
                         } else {
                             Icon(
                                 imageVector = Icons.Default.MoreVert,
-                                contentDescription = "Mais opções"
+                                contentDescription = "Mais opções",
+                                tint = headerFg
                             )
                         }
                     }
@@ -1063,15 +1069,17 @@ fun ExternalPdfReaderScreen(
                 isTransientMode = isTransientMode,
                 onSaveToVault = onSaveToVault
             ) {
+                val isDarkControls = isAppDarkTheme()
+                val controlFg = if (isDarkControls) Color.White else MaterialTheme.colorScheme.onSurface
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    color = if (isDarkControls) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 ) {
                     Text(
                         text = if (pageCount > 0) "$currentPageIndex/$pageCount" else "PDF",
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isDarkControls) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
@@ -1111,19 +1119,30 @@ fun ExternalPdfReaderScreen(
                             enabled = zoomScale > 0.76f,
                             modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.ZoomOut,
+                                contentDescription = "Diminuir zoom",
+                                tint = if (zoomScale > 0.76f) controlFg else controlFg.copy(alpha = 0.45f),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         Text(
                             text = "${(zoomScale * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = controlFg
                         )
                         IconButton(
                             onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
                             enabled = zoomScale < 3.49f,
                             modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.ZoomIn,
+                                contentDescription = "Aumentar zoom",
+                                tint = if (zoomScale < 3.49f) controlFg else controlFg.copy(alpha = 0.45f),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -1841,6 +1860,8 @@ fun ExternalDocxReaderScreen(
                 isTransientMode = isTransientMode,
                 onSaveToVault = onSaveToVault
             ) {
+                val isDarkControls = isAppDarkTheme()
+                val controlFg = if (isDarkControls) Color.White else MaterialTheme.colorScheme.onSurface
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(1.dp)
@@ -1849,19 +1870,20 @@ fun ExternalDocxReaderScreen(
                         onClick = { textScale = (textScale - 0.1f).coerceAtLeast(0.8f) },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Text("A-", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("A-", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = controlFg)
                     }
                     Text(
                         text = "${(textScale * 100).toInt()}%",
                         style = MaterialTheme.typography.labelSmall,
                         fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = controlFg
                     )
                     IconButton(
                         onClick = { textScale = (textScale + 0.1f).coerceAtMost(1.5f) },
                         modifier = Modifier.size(28.dp)
                     ) {
-                        Text("A+", fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                        Text("A+", fontWeight = FontWeight.Bold, fontSize = 11.sp, color = controlFg)
                     }
                 }
 
@@ -1903,20 +1925,31 @@ fun ExternalDocxReaderScreen(
                             enabled = zoomScale > 0.76f,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Default.ZoomOut,
+                                contentDescription = "Diminuir zoom",
+                                tint = if (zoomScale > 0.76f) controlFg else controlFg.copy(alpha = 0.45f),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                         Text(
                             text = "${(zoomScale * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
                             fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = controlFg
                         )
                         IconButton(
                             onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
                             enabled = zoomScale < 3.49f,
                             modifier = Modifier.size(28.dp)
                         ) {
-                            Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(16.dp))
+                            Icon(
+                                Icons.Default.ZoomIn,
+                                contentDescription = "Aumentar zoom",
+                                tint = if (zoomScale < 3.49f) controlFg else controlFg.copy(alpha = 0.45f),
+                                modifier = Modifier.size(16.dp)
+                            )
                         }
                     }
                 }
@@ -1933,6 +1966,7 @@ fun ExternalDocxReaderScreen(
                 .navigationBarsPadding()
                 .padding(horizontal = 16.dp, vertical = 14.dp)
         ) {
+            val isDarkBottom = isAppDarkTheme()
             Surface(
                 shape = RoundedCornerShape(20.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -1954,7 +1988,7 @@ fun ExternalDocxReaderScreen(
                             "${editedTexts.size} trecho(s) editado(s)"
                         },
                         style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isDarkBottom) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis
@@ -1967,7 +2001,10 @@ fun ExternalDocxReaderScreen(
                             isEditingDocx = false
                         }
                     ) {
-                        Text("Cancelar")
+                        Text(
+                            "Cancelar",
+                            color = if (isDarkBottom) Color.White else MaterialTheme.colorScheme.primary
+                        )
                     }
 
                     Button(
@@ -3151,15 +3188,17 @@ fun ExternalEbookReaderScreen(
                 isTransientMode = isTransientMode,
                 onSaveToVault = onSaveToVault
             ) {
+                val isDarkControls = isAppDarkTheme()
+                val controlFg = if (isDarkControls) Color.White else MaterialTheme.colorScheme.onSurface
                 Surface(
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                    color = if (isDarkControls) Color.White.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
                 ) {
                     Text(
                         text = if (pageCount > 0) "$currentPageIndex/$pageCount" else docType.label,
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = if (isDarkControls) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
                     )
                 }
@@ -3199,19 +3238,30 @@ fun ExternalEbookReaderScreen(
                             enabled = zoomScale > 0.76f,
                             modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.ZoomOut, contentDescription = "Diminuir zoom", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.ZoomOut,
+                                contentDescription = "Diminuir zoom",
+                                tint = if (zoomScale > 0.76f) controlFg else controlFg.copy(alpha = 0.45f),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                         Text(
                             text = "${(zoomScale * 100).toInt()}%",
                             style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = controlFg
                         )
                         IconButton(
                             onClick = { zoomScale = (zoomScale + 0.25f).coerceAtMost(3.5f) },
                             enabled = zoomScale < 3.49f,
                             modifier = Modifier.size(32.dp)
                         ) {
-                            Icon(Icons.Default.ZoomIn, contentDescription = "Aumentar zoom", modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Default.ZoomIn,
+                                contentDescription = "Aumentar zoom",
+                                tint = if (zoomScale < 3.49f) controlFg else controlFg.copy(alpha = 0.45f),
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
